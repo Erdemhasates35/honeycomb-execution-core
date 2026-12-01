@@ -96,8 +96,17 @@ jobs:
               raise SystemExit(1)
           print(f'Compiled {len(files)} Python files.')
           PY
-      - name: Compile legacy Python source with .sh suffix
-        run: python -m py_compile install_sovaring_parlamet.sh
+      - name: Compile embedded Python installer payload without executing it
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          script = pathlib.Path("install_sovaring_parlamet.sh").read_text()
+          match = re.search(r"cat > sovereign_parliament_engine.py <<'SOVEREIGN_ENGINE_EOF'\\n(.*?)\\nSOVEREIGN_ENGINE_EOF", script, re.S)
+          if not match:
+              raise SystemExit("Installer heredoc payload was not found")
+          compile(match.group(1), "sovereign_parliament_engine.py", "exec")
+          print("Embedded Python payload syntax: PASS")
+          PY
       - name: Python unit tests when present
         run: |
           if find tests -type f -name 'test_*.py' -print -quit 2>/dev/null | grep -q .; then

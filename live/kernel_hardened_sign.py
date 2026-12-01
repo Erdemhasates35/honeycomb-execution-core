@@ -5,6 +5,13 @@ from __future__ import annotations
 import hashlib, hmac, json, os, time, urllib.error, urllib.parse, urllib.request
 from typing import Any, Dict, Optional
 
+# (retry_allowed, operator_message). Duplicate-order and auth failures are
+# never blindly retried; callers must reconcile order state or stop execution.
+CODE_MAP = {
+    -4056: (False, "Duplicate order response; reconcile by client order ID before any retry."),
+    -2015: (False, "Invalid API key, IP or permissions; hard stop and disable live arming."),
+}
+
 def hardened_sign(secret: bytes, params: Dict[str, Any]) -> str:
     if not secret:
         raise RuntimeError("SECRET EMPTY — imza üretilemez.")
@@ -51,8 +58,10 @@ def hardened_http(self, method, path, params=None, signed=False, weight=1, is_or
                     url = self.v["rest"] + path + (("?" + body) if method.upper() == "GET" and body else "")
                     data = body.encode("utf-8") if method.upper() != "GET" else None
                 continue
-            if code == -2015:
-                raise RuntimeError("BINANCE -2015: Invalid API-key / IP / permissions. LIVE_ARMED kapat.")
+            if code in CODE_MAP:
+                retry_allowed, message = CODE_MAP[code]
+                if not retry_allowed:
+                    raise RuntimeError("BINANCE %s: %s" % (code, message))
             raise RuntimeError("HTTP %s: %s" % (e.code, err))
         except Exception as e:
             last_err = e

@@ -187,23 +187,30 @@ def scan_symbol(symbol: str) -> None:
 
     equity = get_wallet_equity()
     tech = alpha_core.get_technical_decision(symbol, equity, open_positions_list())
-    if not tech["allow"]:
+    if tech.get("allow") is not True:
         defense = tech.get("defense", 0)
-        if defense >= 2:
+        regime = tech.get("regime", "UNKNOWN")
+        atr_pct = float(tech.get("atr_pct", 0.0) or 0.0)
+        tech_score = float(tech.get("tech_score", 0.0) or 0.0)
+        confidence = float(tech.get("confidence", 0.0) or 0.0)
+        side = tech.get("side")
+        if "allow" not in tech:
+            sebep = "Teknik karar zorunlu 'allow' alanını üretmedi; fail-closed nedeniyle emir engellendi."
+        elif defense >= 2:
             kalan_dk = alpha_core.get_defense_remaining_sec() // 60
             sebep = (f"Koruma Modu (Sert Kilit) aktif — beklenti negatif ya da cüzdan tepe "
                      f"değerinden düştü. Kilit ~{kalan_dk} dk sonra kendiliğinden açılacak.")
-        elif tech["regime"] == "DEATH":
-            sebep = f"Piyasa çok durgun (ATR%={tech['atr_pct']:.3f}) — hareket masrafı karşılamıyor."
+        elif regime == "DEATH":
+            sebep = f"Piyasa çok durgun (ATR%={atr_pct:.3f}) — hareket masrafı karşılamıyor."
         elif tech.get("reason") == "Korelasyon kalkanı aktif":
             sebep = "Aynı gruptaki başka bir sembolde zaten aynı yönde pozisyon var."
         else:
-            yon_metni = "yön belirsiz" if tech["side"] is None else f'{tech["side"]} yönü zayıf'
-            esik = 54 if tech["regime"] == "RANGE" else 57
-            sebep = f"Teknik güven eşiği geçmedi ({yon_metni}, güven={tech['confidence']:.0f}, gereken>={esik})."
-        log.info("AÇILMADI %s -> SEBEP: %s [rejim=%s skor=%.1f]", symbol, sebep, tech["regime"], tech["tech_score"])
-        _log_decision(symbol, False, sebep, {"regime": tech["regime"], "tech_score": round(tech["tech_score"], 1),
-                                              "confidence": round(tech["confidence"], 1)})
+            yon_metni = "yön belirsiz" if side is None else f"{side} yönü zayıf"
+            esik = 54 if regime == "RANGE" else 57
+            sebep = f"Teknik güven eşiği geçmedi ({yon_metni}, güven={confidence:.0f}, gereken>={esik})."
+        log.info("AÇILMADI %s -> SEBEP: %s [rejim=%s skor=%.1f]", symbol, sebep, regime, tech_score)
+        _log_decision(symbol, False, sebep, {"regime": regime, "tech_score": round(tech_score, 1),
+                                              "confidence": round(confidence, 1), "side": side})
         return
 
     snapshot = {

@@ -1,0 +1,5 @@
+# This repository is a long-running execution API, not a Netlify site.
+# Netlify's ignore command exits 0 to skip builds; see:
+# https://docs.netlify.com/build/configure-builds/ignore-builds/
+[build]
+  ignore = "true"

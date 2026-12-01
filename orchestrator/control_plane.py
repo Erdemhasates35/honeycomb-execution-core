@@ -7,6 +7,8 @@ import re
 import subprocess
 import time
 import hashlib
+import hmac
+import ipaddress
 import socket
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -19,6 +21,9 @@ if not 1 <= PORT <= 65535:
     raise ValueError("CONTROL_PORT must be between 1 and 65535")
 if not HOST.strip():
     raise ValueError("CONTROL_HOST must not be empty")
+CONTROL_TOKEN = os.getenv("HONEYCOMB_CONTROL_TOKEN", "").strip()
+if HOST not in {"127.0.0.1", "localhost", "::1"} and not CONTROL_TOKEN:
+    raise ValueError("HONEYCOMB_CONTROL_TOKEN is required when CONTROL_HOST is not loopback")
 STATE = ROOT / "orchestrator" / "state.json"
 REGISTRY = ROOT / "orchestrator" / "registry.json"
 PIDFILE = ROOT / "runtime" / "control_plane.pid"
@@ -88,7 +93,7 @@ def safe_env() -> dict[str, str]:
     return out
 
 
-def sha256(path):
+def sha256(path: Path) -> str:
     h = hashlib.sha256()
 
     with path.open("rb") as f:
@@ -98,7 +103,7 @@ def sha256(path):
     return h.hexdigest()
 
 
-def inventory():
+def inventory(persist: bool = False) -> dict[str, Any]:
     engines = []
     files = []
 
@@ -176,27 +181,18 @@ def inventory():
         )
     }
 
-    runtime = ROOT / "runtime"
-    runtime.mkdir(exist_ok=True)
-
-    (runtime / "inventory.json").write_text(
-        json.dumps(
-            data,
-            indent=2,
-            ensure_ascii=False
+    if persist:
+        runtime = ROOT / "runtime"
+        runtime.mkdir(exist_ok=True)
+        (runtime / "inventory.json").write_text(
+            json.dumps(data, indent=2, ensure_ascii=False)
         )
-    )
-
-    registry = json.loads(REGISTRY.read_text())
-    registry["engines"] = data["engines"]
-
-    REGISTRY.write_text(
-        json.dumps(
-            registry,
-            indent=2,
-            ensure_ascii=False
+        registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        registry["engines"] = data["engines"]
+        REGISTRY.write_text(
+            json.dumps(registry, indent=2, ensure_ascii=False),
+            encoding="utf-8"
         )
-    )
 
     return data
 
@@ -367,6 +363,17 @@ def current_status():
 
 class Handler(BaseHTTPRequestHandler):
 
+    def _authorized(self) -> bool:
+        try:
+            remote = not ipaddress.ip_address(self.client_address[0]).is_loopback
+        except ValueError:
+            remote = True
+        if not remote:
+            return True
+        supplied = self.headers.get("Authorization", "")
+        expected = f"Bearer {CONTROL_TOKEN}"
+        return bool(CONTROL_TOKEN) and hmac.compare_digest(supplied, expected)
+
     def send_json(self, status, payload):
         body = json.dumps(
             payload,
@@ -382,15 +389,14 @@ class Handler(BaseHTTPRequestHandler):
             "Cache-Control",
             "no-store"
         )
-        self.send_header(
-            "Access-Control-Allow-Origin",
-            "*"
-        )
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/api/") and not self._authorized():
+            self.send_json(403, {"error": "forbidden"})
+            return
         query = parse_qs(parsed.query)
 
         if parsed.path == "/":
@@ -466,6 +472,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if not self._authorized():
+            self.send_json(403, {"error": "forbidden"})
+            return
 
         if parsed.path != "/api/mode":
             self.send_json(
@@ -554,7 +563,7 @@ def main():
         str(os.getpid())
     )
 
-    inventory()
+    inventory(persist=True)
 
     print(
         f"HONEYCOMB CONTROL PLANE "

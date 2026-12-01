@@ -24,18 +24,22 @@ params = {"symbol": "LTCBTC", "side": "BUY", "type": "LIMIT",
           "recvWindow": 5000, "timestamp": 1499827319559}
 expected = "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71"
 got = hardened_sign(secret, params)
-check("HMAC-SHA256 Binance resmi test vektoru", got == expected)
+signature = got.rsplit("signature=", 1)[1]
+check("HMAC-SHA256 Binance resmi test vektoru", signature == expected)
 
 # 2) None parametreler temizleniyor
 got2 = hardened_sign(secret, {"a": 1, "b": None})
-qs = urllib.parse.urlencode(sorted({"a": "1"}.items()))
-want2 = hmac_mod.new(secret.encode(), qs.encode(), hashlib.sha256).hexdigest()
+qs = urllib.parse.urlencode([("a", "1")])
+want2 = qs + "&signature=" + hmac_mod.new(secret.encode(), qs.encode(), hashlib.sha256).hexdigest()
 check("None-free temizleme", got2 == want2)
 
-# 3) Siralama deterministik
+# 3) Binance signs the exact parameter order sent on the wire.
 g1 = hardened_sign(secret, {"b": 2, "a": 1})
-g2 = hardened_sign(secret, {"a": 1, "b": 2})
-check("Parametre siralama deterministik", g1 == g2)
+g2 = hardened_sign(secret, {"b": 2, "a": 1})
+g3 = hardened_sign(secret, {"a": 1, "b": 2})
+check("Ayni sirali parametreler stabil", g1 == g2)
+check("Farkli parametre sirasi farkli imza", g1 != g3)
+check("String/bytes secret esdeger", hardened_sign(secret.encode(), params) == got)
 
 # 4) -4056 idempotent basari listesinde
 check("-4056 idempotent OK haritasinda", CODE_MAP.get(-4056, (False, ""))[0] is False)

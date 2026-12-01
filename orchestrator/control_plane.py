@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+"""Read-only local control-plane API for inventory, status, and testnet operations."""
 
 import json
 import os
@@ -14,6 +15,10 @@ from urllib.parse import urlparse, parse_qs
 ROOT = Path(__file__).resolve().parents[1]
 PORT = int(os.getenv("CONTROL_PORT", "8787"))
 HOST = os.getenv("CONTROL_HOST", "127.0.0.1")
+if not 1 <= PORT <= 65535:
+    raise ValueError("CONTROL_PORT must be between 1 and 65535")
+if not HOST.strip():
+    raise ValueError("CONTROL_HOST must not be empty")
 STATE = ROOT / "orchestrator" / "state.json"
 REGISTRY = ROOT / "orchestrator" / "registry.json"
 PIDFILE = ROOT / "runtime" / "control_plane.pid"
@@ -35,7 +40,7 @@ SKIP = {
     "build"
 }
 
-def safe_env():
+def safe_env() -> dict[str, str]:
     names = [
         "AUTO_PAPER",
         "AUTO_INTERVAL_SEC",

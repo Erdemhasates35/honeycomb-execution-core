@@ -1,3 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT"
+mkdir -p "$ROOT/live"
+
+if [[ -e "$ROOT/sovereign_parliament_engine.py" || -e "$ROOT/live/__init__.py" ]]; then
+  echo "Hedef dosyalardan biri zaten var; mevcut dosyalar korunuyor. Yedek/taşıma işlemini açıkça yapmadan devam edilmeyecek." >&2
+  exit 1
+fi
+
+echo "[1/5] Sovereign Parliament motoru yeni dosyaya yazılıyor..."
+cat > sovereign_parliament_engine.py <<'SOVEREIGN_ENGINE_EOF'
+#!/usr/bin/env python3
+from __future__ import annotations
+import json
+import logging
+import os
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Tuple
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+from live import LiveKernel, DynamicTrailingStopEngine, CircuitBreaker, CryptographicAuditLedger
 import alpha_core  # noqa: E402
 import ai_parliament  # noqa: E402
 
@@ -568,6 +597,5 @@ echo "  MAX_POSITION_SIZE_USDT, LIVE_RISK, FEE_RATE, TECH_WEIGHT, AI_WEIGHT, MIN
 echo "  DEFENSE_COOLDOWN_SEC, BREAKER_FAIL_THRESHOLD, BREAKER_COOLDOWN_SEC,"
 echo "  OPENROUTER_API_KEY (zorunlu), GOOGLE_API_KEY / XAI_API_KEY / ANTHROPIC_API_KEY (istege bagli),"
 echo "  BINANCE_API_KEY, BINANCE_SECRET_KEY, HONEYCOMB_BRIDGE_PORT"
-echo "NOT: live/kernel.py bu kurulumla YENIDEN YAZILDI (eksik CircuitBreaker/AuditLedger/"
-echo "TrailingStop/WebSocketClient siniflari ve indikator kutuphanesi eklendi). Eski"
-echo "LiveKernel sinifinin emir/HMAC/rate-limit mantigina TEK SATIR dokunulmadi."
+echo "NOT: live/kernel.py bu kurulum tarafindan degistirilmez; mevcut kernel.py kullanilir."
+echo "Bu betik yalnizca yeni sovereign_parliament_engine.py ve live/__init__.py dosyalarini olusturur."

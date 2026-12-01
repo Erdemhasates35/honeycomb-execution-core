@@ -3,7 +3,7 @@
 """α-HONEYCOMB LiveKernel — HARDENED SIGNATURE (Termux-safe)"""
 from __future__ import annotations
 import hashlib, hmac, json, os, time, urllib.error, urllib.parse, urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 
 # (retry_allowed, operator_message). Duplicate-order and auth failures are
 # never blindly retried; callers must reconcile order state or stop execution.
@@ -12,12 +12,13 @@ CODE_MAP = {
     -2015: (False, "Invalid API key, IP or permissions; hard stop and disable live arming."),
 }
 
-def hardened_sign(secret: bytes, params: Dict[str, Any]) -> str:
+def hardened_sign(secret: Union[bytes, str], params: Dict[str, Any]) -> str:
     if not secret:
         raise RuntimeError("SECRET EMPTY — imza üretilemez.")
+    key = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
     clean = {str(k): str(v) for k, v in params.items() if v is not None}
     qs = urllib.parse.urlencode(sorted(clean.items()), doseq=True)
-    sig = hmac.new(secret, qs.encode("utf-8"), hashlib.sha256).hexdigest()
+    sig = hmac.new(key, qs.encode("utf-8"), hashlib.sha256).hexdigest()
     return qs + "&signature=" + sig
 
 def hardened_http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):

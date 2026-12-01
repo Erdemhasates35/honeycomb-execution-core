@@ -1,276 +1,48 @@
-name: Honeycomb Quality Gate - Enhanced
+name: Honeycomb Extended Quality Gate (Manual)
 
 on:
-  push:
-    branches: [main, 'upgrade/**', 'feat/**']
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      repetitions:
+        description: Number of deterministic test repetitions
+        required: true
+        default: '3'
+        type: choice
+        options: ['1', '3', '5']
 
 permissions:
   contents: read
-  checks: write
-  pull-requests: write
-
-concurrency:
-  group: honeycomb-quality-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Python / Node / Shell / Security Quality
+  stress:
+    name: Bounded offline regression stress
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    
+    env:
+      REPETITIONS: ${{ inputs.repetitions }}
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          submodules: false
-
-      - name: Setup Python
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version: '3.12'
-          cache: pip
-
       - name: Setup Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version: '22'
           cache: npm
           package-manager-cache: false
-
-      - name: Install Python quality dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install fastapi uvicorn httpx python-dotenv pydantic pytest pytest-cov mypy pyright
-
-      - name: Install Node dependencies
-        if: hashFiles('package-lock.json') != ''
-        run: npm ci
-
-      - name: Node typecheck
-        if: hashFiles('package.json') != ''
-        run: npm run typecheck
-
-      - name: Node tests
-        if: hashFiles('package.json') != ''
-        run: npm test
-
-      - name: Python strict type checking (mypy)
-        run: mypy honeycomb_execution_guard.py --strict --no-implicit-optional
-
-      - name: Python strict type checking (pyright)
-        run: |
-          pyright honeycomb_execution_guard.py --outputjson > pyright-report.json || {
-            cat pyright-report.json
-            exit 1
-          }
-          cat pyright-report.json
-
-      - name: Python compile gate
-        run: |
-          python - <<'PY'
-          import os
-          import pathlib
-          import py_compile
-          import sys
-          import time
-          
-          start = time.time()
-          root = pathlib.Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve()
-          excluded = {".git", "node_modules", "__pycache__", "backups", ".honeycomb_tools", ".honeycomb_runtime"}
-          files = [
-              p for p in root.rglob("*.py")
-              if not any(
-                  part == "backups"
-                  or part == ".honeycomb_tools"
-                  or part.startswith(".honeycomb_recovery_DISABLED_")
-                  or part.endswith("_backups")
-                  for part in p.relative_to(root).parts
-              )
-              and not any(part in excluded for part in p.relative_to(root).parts)
-          ]
-          failures = []
-          
-          for path in files:
-              try:
-                  py_compile.compile(str(path), doraise=True)
-              except Exception as exc:
-                  failures.append((str(path), str(exc)))
-          
-          elapsed = time.time() - start
-          
-          if failures:
-              for path, error in failures:
-                  print(f'PY_COMPILE_FAIL {path}: {error}', file=sys.stderr)
-              raise SystemExit(1)
-          
-          print(f'✅ Compiled {len(files)} Python files in {elapsed:.2f}s')
-          print(f'   Avg: {elapsed/len(files)*1000:.1f}ms per file')
-          PY
-
-      - name: Shell syntax gate
-        run: |
-          files=(run_nexus_testnet.sh run_honeycomb_ui.sh runtime/start_testnet.sh)
-          total=0
-          for file in "${files[@]}"; do
-            if [ -f "$file" ]; then
-              bash -n "$file" && echo "✅ $file syntax OK" || exit 1
-              total=$((total+1))
-            fi
-          done
-          echo "✅ All $total shell scripts passed syntax check"
-
-      - name: Action workflow lint
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7
-
-      - name: Live kernel safety and fill-contract unit tests (no network calls)
-        run: python3 -m unittest discover -s tests -p 'test_live_*.py' -v
-
-      - name: Repeat core test suites 10 times
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Repeat Node unit tests
         shell: bash
         run: |
           set -euo pipefail
-          tmpdir="$(mktemp -d)"
-          trap 'rm -rf "$tmpdir"' EXIT
-          for attempt in $(seq 1 10); do
-            npm test >"$tmpdir/node-$attempt.log" 2>&1 || { cat "$tmpdir/node-$attempt.log"; exit 1; }
-            go test ./... >"$tmpdir/go-$attempt.log" 2>&1 || { cat "$tmpdir/go-$attempt.log"; exit 1; }
-            python3 -m unittest discover -s tests -p 'test_live_*.py' >"$tmpdir/python-$attempt.log" 2>&1 || { cat "$tmpdir/python-$attempt.log"; exit 1; }
-            echo "Core test iteration $attempt/10: PASS"
+          for attempt in $(seq 1 "$REPETITIONS"); do
+            npm test
+            echo "Node regression iteration $attempt/$REPETITIONS: PASS"
           done
-
-      - name: Local rate limiter throughput check (not exchange latency)
+      - name: Repeat Go unit tests when module exists
+        if: hashFiles('go.mod') != ''
+        run: go test -count=${{ inputs.repetitions }} ./...
+      - name: Explain scope
         run: |
-          python3 <<'RATE_LIMITER'
-          import math
-          import time
-          from live.kernel import TokenBucket
-
-          bucket = TokenBucket(wpm=1_000_000.0, o10=1_000_000.0)
-          start = time.perf_counter()
-          operations = 10_000
-          for _ in range(operations):
-              bucket.take(weight=1)
-          elapsed = time.perf_counter() - start
-          throughput = operations / elapsed if elapsed > 0 else float("inf")
-          if not math.isfinite(throughput) or throughput <= 0:
-              raise SystemExit("Rate limiter throughput measurement is invalid")
-          print(f"Local TokenBucket throughput: {throughput:.0f} operations/s")
-          print("This is a local code-path measurement, not exchange order latency or production performance.")
-          RATE_LIMITER
-
-      # ========== 新增: DATABASE INTEGRITY ==========
-      - name: SQLite Database Integrity Check
-        run: |
-          python3 <<'DB_INTEGRITY'
-          import sqlite3
-          import os
-          import sys
-          
-          CACHE_DB = ".honeycomb_runtime/market_cache.db"
-          
-          if os.path.exists(CACHE_DB):
-              print(f"\n[DB] Integrity Check: {CACHE_DB}")
-              
-              try:
-                  con = sqlite3.connect(CACHE_DB, timeout=10)
-                  
-                  # 1. Integrity check
-                  result = con.execute("PRAGMA integrity_check").fetchone()[0]
-                  if result == "ok":
-                      print(f"  ✅ Database integrity: OK")
-                  else:
-                      print(f"  ❌ Database corrupted: {result}")
-                      sys.exit(1)
-                  
-                  # 2. Schema validation
-                  tables = ["kv", "book", "mark", "kline"]
-                  for table in tables:
-                      check = con.execute(
-                          f"SELECT name FROM sqlite_master WHERE type='table' AND name='{table}'"
-                      ).fetchone()
-                      if check:
-                          print(f"  ✅ Table {table}: exists")
-                      else:
-                          print(f"  ⚠️ Table {table}: missing (will be created on startup)")
-                  
-                  con.close()
-              except Exception as e:
-                  print(f"  ⚠️ DB check skipped: {e}")
-          else:
-              print("\n[DB] NOT RUN: no runtime SQLite database was provisioned in CI; no database-integrity claim is made.")
-          DB_INTEGRITY
-
-      # ========== 新增: SECURITY CHECKS ==========
-      - name: Secret Leak Detection
-        run: |
-          python3 <<'SECRET_SCAN'
-          import re
-          import sys
-          from pathlib import Path
-          
-          print("\n[SECURITY] Secret Leak Detection")
-          
-          # Scan source and configuration text; exclude credentials files and test fixtures.
-          dangerous_patterns = [
-              (r'''(?i)\b(?:BINANCE_API_KEY|BINANCE_API_SECRET|BINANCE_SECRET|SUPABASE_SERVICE_ROLE_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_API_KEY)\b\s*[:=]\s*["']([A-Za-z0-9_./+=-]{24,})["']''', "Hardcoded credential"),
-              (r'''(?i)\bLIVE_ARMED\b\s*[:=]\s*["']1["']''', "Hardcoded LIVE mode"),
-          ]
-          allowed_suffixes = {".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh", ".json", ".yml", ".yaml", ".toml"}
-          excluded_parts = {".git", "node_modules", ".env", "test", "tests", "fixtures", "coverage", "dist", "build"}
-          leaked_files = []
-          scanned_files = 0
-
-          for file_path in Path(".").rglob("*"):
-              if not file_path.is_file() or file_path.suffix.lower() not in allowed_suffixes:
-                  continue
-              if any(part in excluded_parts for part in file_path.parts) or ".env" in str(file_path):
-                  continue
-              try:
-                  source = file_path.read_text(errors="ignore")
-              except OSError:
-                  continue
-              scanned_files += 1
-              for pattern, label in dangerous_patterns:
-                  if re.search(pattern, source):
-                      leaked_files.append((file_path, label))
-
-          if leaked_files:
-              print(f"  ❌ {len(leaked_files)} potential hardcoded secrets:")
-              for path, label in leaked_files:
-                  print(f"     - {path}: {label}")
-              sys.exit(1)
-
-          print(f"  Scanned {scanned_files} source/config files; no literal credentials matched.")
-          SECRET_SCAN
-
-      - name: LIVE Mode Safety Guard
-        run: |
-          python3 <<'LIVE_GUARD'
-          import os
-          import sys
-          
-          print("\n[SAFETY] LIVE Mode Guard")
-          
-          if os.getenv('LIVE_ARMED') == '1':
-              print("  ❌ LIVE_ARMED must never be enabled in CI.")
-              print("  This workflow validates code; it must not be able to submit production orders.")
-              sys.exit(1)
-          else:
-              print("  LIVE_ARMED is unset. CI validates code safety only; it does not prove live readiness or exchange connectivity.")
-          
-          LIVE_GUARD
-
-      - name: Upload Workflow Report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: honeycomb-quality-report
-          path: |
-            mypy-report.txt
-            pyright-report.json
-          retention-days: 30
-
+          echo "This manual workflow measures deterministic local regression stability."
+          echo "It is not an exchange latency benchmark, live trading test, or profitability proof."

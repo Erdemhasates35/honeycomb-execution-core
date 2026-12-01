@@ -45,6 +45,17 @@ SKIP = {
     "build"
 }
 
+def authorize_client(remote_ip: str, authorization: str, token: str) -> bool:
+    """Allow loopback clients; require constant-time bearer validation remotely."""
+    try:
+        remote = not ipaddress.ip_address(remote_ip).is_loopback
+    except ValueError:
+        remote = True
+    if not remote:
+        return True
+    return bool(token) and hmac.compare_digest(authorization, f"Bearer {token}")
+
+
 def safe_env() -> dict[str, str]:
     names = [
         "AUTO_PAPER",
@@ -364,15 +375,11 @@ def current_status():
 class Handler(BaseHTTPRequestHandler):
 
     def _authorized(self) -> bool:
-        try:
-            remote = not ipaddress.ip_address(self.client_address[0]).is_loopback
-        except ValueError:
-            remote = True
-        if not remote:
-            return True
-        supplied = self.headers.get("Authorization", "")
-        expected = f"Bearer {CONTROL_TOKEN}"
-        return bool(CONTROL_TOKEN) and hmac.compare_digest(supplied, expected)
+        return authorize_client(
+            self.client_address[0],
+            self.headers.get("Authorization", ""),
+            CONTROL_TOKEN
+        )
 
     def send_json(self, status, payload):
         body = json.dumps(

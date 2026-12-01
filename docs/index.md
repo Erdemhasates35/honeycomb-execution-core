@@ -4,12 +4,12 @@ title: Honeycomb Execution Core
 
 # Honeycomb Execution Core
 
-This documentation site contains curated engineering notes for the Honeycomb execution ecosystem.
+Curated engineering and operations documentation for the Honeycomb execution service.
 
-- [Deep repository inventory](HONEYCOMB_DEEP_INVENTORY_2026-10-03)
-- [Architecture and operational notes](ARCHITECTURE)
-- [Security notes](SECURITY)
+- [Deep repository inventory](HONEYCOMB_DEEP_INVENTORY_2026-10-03.md)
+- [Deployment targets and runtime boundary](DEPLOYMENT_TARGETS.md)
+- [Repository README and operator setup](../README.md)
 
-The GitHub Actions quality gate is defined under `.github/workflows/`. The historical workflow file under `live/.github/workflows/` is not an active GitHub Actions workflow because GitHub only discovers workflows in the repository-root `.github/workflows/` directory.
+GitHub Actions workflows live under the repository-root `.github/workflows/`. The historical file under `live/.github/workflows/` is nested and is not an active GitHub Actions workflow.
 
 **CI does not submit exchange orders and does not certify live trading readiness.**

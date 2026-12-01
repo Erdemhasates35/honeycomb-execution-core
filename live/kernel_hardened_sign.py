@@ -17,7 +17,7 @@ def hardened_sign(secret: Union[bytes, str], params: Dict[str, Any]) -> str:
         raise RuntimeError("SECRET EMPTY — imza üretilemez.")
     key = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
     clean = {str(k): str(v) for k, v in params.items() if v is not None}
-    qs = urllib.parse.urlencode(clean.items(), doseq=True)
+    qs = urllib.parse.urlencode(list(clean.items()), doseq=True)
     sig = hmac.new(key, qs.encode("utf-8"), hashlib.sha256).hexdigest()
     return qs + "&signature=" + sig
 

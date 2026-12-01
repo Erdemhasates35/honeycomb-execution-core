@@ -101,7 +101,7 @@ jobs:
           python - <<'PY'
           import pathlib, re
           script = pathlib.Path("install_sovaring_parlamet.sh").read_text()
-          match = re.search(r"cat > sovereign_parliament_engine.py <<'SOVEREIGN_ENGINE_EOF'\\n(.*?)\\nSOVEREIGN_ENGINE_EOF", script, re.S)
+          match = re.search(r"cat > sovereign_parliament_engine.py <<'SOVEREIGN_ENGINE_EOF'\n(.*?)\nSOVEREIGN_ENGINE_EOF", script, re.S)
           if not match:
               raise SystemExit("Installer heredoc payload was not found")
           compile(match.group(1), "sovereign_parliament_engine.py", "exec")

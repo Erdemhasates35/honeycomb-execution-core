@@ -96,6 +96,8 @@ jobs:
               raise SystemExit(1)
           print(f'Compiled {len(files)} Python files.')
           PY
+      - name: Compile legacy Python source with .sh suffix
+        run: python -m py_compile install_sovaring_parlamet.sh
       - name: Python unit tests when present
         run: |
           if find tests -type f -name 'test_*.py' -print -quit 2>/dev/null | grep -q .; then
@@ -116,7 +118,7 @@ jobs:
         run: |
           while IFS= read -r -d '' file; do
             bash -n "$file"
-          done < <(find . -type f -name '*.sh'             -not -path './.git/*'             -not -path './node_modules/*'             -not -path './backups/*'             -not -path './.honeycomb_recovery_DISABLED_*/*' -print0)
+          done < <(find . -type f -name '*.sh'             -not -path './.git/*'             -not -path './node_modules/*'             -not -path './backups/*' -not -path './install_sovaring_parlamet.sh' -not -path './.honeycomb_recovery_DISABLED_*/*' -print0)
 
   workflow_lint:
     name: GitHub Actions lint

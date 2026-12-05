@@ -1,8 +1,8 @@
 #!/data/data/com.termux/files/usr/bin/python3
 # -*- coding: utf-8 -*-
 """
-HELIX SOVEREIGN PRO v3.1 — PRODUCTION LIVE ONLY
-- Emirler: live.kernel.LiveKernel (HMAC, time-sync) + REST Fallback
+HELIX SOVEREIGN PRO v3.1 — TESTNET/LIVE
+- Emirler: LiveKernel HMAC/time-sync + gerçek fill doğrulaması; ham REST fallback kapalı
 - AI: OpenRouter dinamik model rotasyonu ve fallback mekanizması
 - Panel: Flask web (log / PnL / pozisyon / ajan oyları)
 """
@@ -13,31 +13,10 @@ from __future__ import annotations
 # HOTFIX: OTO-MİKTAR (QUANTITY) HESAPLAYICI
 # ==========================================
 def _auto_calc_qty(local_vars, self_obj, symbol):
-    try:
-        if 'quantity' in local_vars and local_vars['quantity']: 
-            return float(local_vars['quantity'])
-        price = 100.0
-        if 'price' in local_vars: 
-            price = float(local_vars['price'])
-        elif hasattr(self_obj, 'get_current_price'): 
-            price = float(self_obj.get_current_price(symbol))
-        elif hasattr(getattr(self_obj, 'kernel', None), 'get_current_price'):
-            price = float(self_obj.kernel.get_current_price(symbol))
-        if price <= 0: price = 100.0
-        bal = float(local_vars.get('bal', getattr(self_obj, 'balance', 12.21)))
-        lev = float(local_vars.get('lev', getattr(self_obj, 'leverage', 10)))
-        risk = local_vars.get('risk', 0.10)
-        if isinstance(risk, str): 
-            risk = float(risk.replace('%','')) / 100.0
-        elif risk > 1: 
-            risk = float(risk) / 100.0
-        qty = (bal * risk * lev) / price
-        if price > 1000: return max(0.001, round(qty, 3))
-        elif price > 10: return max(0.01, round(qty, 2))
-        else: return max(1.0, round(qty, 0))
-    except Exception:
-        return 0.01
-
+    raise RuntimeError(
+        "Legacy auto-quantity fallback is disabled. "
+        "Use LiveKernel.open_market with exchange filters and explicit risk inputs."
+    )
 
 
 import json
@@ -53,6 +32,11 @@ from live.kernel import (
     DynamicTrailingStopEngine,
     CircuitBreaker,
     CryptographicAuditLedger,
+)
+from live.execution_wrappers import (
+    get_live_price as _get_live_price,
+    safe_open_market as _safe_open_market,
+    safe_close_market as _safe_close_market,
 )
 
 # İsteğe bağlı: .env yükleme
@@ -220,19 +204,12 @@ def _load_env() -> Dict[str, str]:
                     k, v = line.split("=", 1)
                     env[k.strip()] = v.strip().split("#")[0].strip()
     for k, v in os.environ.items():
-        env.setdefault(k, v)
+        env[k] = v
     return env
 
 
 ENV = _load_env()
 
-API_KEY = (ENV.get("BINANCE_API_KEY") or "").strip()
-API_SEC = (
-    ENV.get("BINANCE_SECRET_KEY")
-    or ENV.get("BINANCE_SECRET")
-    or ENV.get("BINANCE_API_SECRET")
-    or ""
-).strip()
 OPENROUTER_KEY = (ENV.get("OPENROUTER_API_KEY") or ENV.get("OPENROUTER_KEY") or "").strip()
 
 PORT = int(ENV.get("SOVEREIGN_PORT") or ENV.get("LIVE_PORT") or "8082")
@@ -289,12 +266,6 @@ AGENTS = [
     },
 ]
 
-if not API_KEY or not API_SEC:
-    print("=" * 60)
-    print("SOVEREIGN PRO v3.1 BASLATILAMADI — API_KEY / SECRET_KEY EKSIK")
-    print("=" * 60)
-    sys.exit(1)
-
 # ── state ─────────────────────────────────────────────────────────────────────
 lock = threading.RLock()
 logs: Deque[str] = deque(maxlen=400)
@@ -323,37 +294,16 @@ def log(msg: str) -> None:
 
 kernel = LiveKernel(
     venue="usdt",
-    api_key=API_KEY,
-    api_secret=API_SEC,
     env=ENV,
     log_fn=lambda m: log("[K] " + str(m)),
 )
 
 
-# ── Fiyat Çekici Güvenlik Katmanı ──────────────────────────────────────────────
+# ── Strict LiveKernel-only execution wrappers ───────────────────────────────
 def get_live_price(kernel_obj: Any, symbol: str) -> float:
-    for m_name in ["mark", "get_price", "get_mark_price", "ticker", "price"]:
-        if hasattr(kernel_obj, m_name) and callable(getattr(kernel_obj, m_name)):
-            try:
-                p = float(getattr(kernel_obj, m_name)(symbol))
-                if p > 0:
-                    return p
-            except Exception:
-                pass
-    try:
-        url = "https://fapi.binance.com/fapi/v1/ticker/price?symbol=%s" % symbol.upper()
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=4) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            p = float(data.get("price", 0))
-            if p > 0:
-                return p
-    except Exception:
-        pass
-    return 0.0
+    return _get_live_price(kernel_obj, symbol)
 
 
-# ── Dynamic LiveKernel Execution Wrappers ─────────────────────────────────────
 def safe_open_market(
     kernel_obj: Any,
     symbol: str,
@@ -364,59 +314,9 @@ def safe_open_market(
     sl_pct: float,
     max_notional: float,
 ) -> Dict[str, Any]:
-
-    if hasattr(kernel_obj, "open_market") and callable(getattr(kernel_obj, "open_market")):
-        try:
-            return kernel_obj.open_market(symbol, side, risk_pct, lev, tp_pct, sl_pct, max_notional=max_notional)
-        except Exception:
-            pass
-
-    for lev_fn in ["set_leverage", "change_leverage", "leverage"]:
-        if hasattr(kernel_obj, lev_fn):
-            try:
-                getattr(kernel_obj, lev_fn)(symbol, lev)
-                break
-            except Exception:
-                pass
-
-    price = get_live_price(kernel_obj, symbol)
-
-    bal = 0.0
-    if hasattr(kernel_obj, "balance_usdt"):
-        try:
-            bal = float(kernel_obj.balance_usdt())
-        except Exception:
-            pass
-
-    if price <= 0 or bal <= 0:
-        raise ValueError("Fiyat veya bakiye okunamadı (Fiyat: %s, Bakiye: %s)" % (price, bal))
-
-    notional = min(bal * risk_pct * lev, max_notional)
-    qty = round(notional / price, 4)
-    if hasattr(kernel_obj, "format_qty"):
-        try:
-            qty = kernel_obj.format_qty(symbol, qty)
-        except Exception:
-            pass
-
-    for m_name in ["market_order", "create_order", "order", "place_order"]:
-        if hasattr(kernel_obj, m_name):
-            fn = getattr(kernel_obj, m_name)
-            res = fn(symbol, side, qty) if getattr(fn, '__code__', None) and fn.__code__.co_argcount >= 3 else fn(symbol=symbol, side=side, quantity=qty)
-            tp = price * (1 + tp_pct / 100) if side == "LONG" else price * (1 - tp_pct / 100)
-            sl = price * (1 - sl_pct / 100) if side == "LONG" else price * (1 + sl_pct / 100)
-            oid = res.get("orderId", "1") if isinstance(res, dict) else "1"
-            return {"entry": price, "qty": qty, "tp": tp, "sl": sl, "oid": oid, "slip_bps": 0}
-
-    req_fn = getattr(kernel_obj, "_request", None) or getattr(kernel_obj, "request", None) or getattr(kernel_obj, "post", None)
-    if req_fn:
-        res = req_fn("POST", "/fapi/v1/order", {"symbol": symbol, "side": side.upper(), "type": "MARKET", "quantity": str(qty)})
-        entry_px = float(res.get("avgPrice") or res.get("price") or price)
-        tp = entry_px * (1 + tp_pct / 100) if side == "LONG" else entry_px * (1 - tp_pct / 100)
-        sl = entry_px * (1 - sl_pct / 100) if side == "LONG" else entry_px * (1 + sl_pct / 100)
-        return {"entry": entry_px, "qty": qty, "tp": tp, "sl": sl, "oid": res.get("orderId"), "slip_bps": 0}
-
-    raise AttributeError("LiveKernel üzerinde kullanılabilir emir fonksiyonu bulunamadı.")
+    return _safe_open_market(
+        kernel_obj, symbol, side, risk_pct, lev, tp_pct, sl_pct, max_notional
+    )
 
 
 def safe_close_market(
@@ -426,29 +326,7 @@ def safe_close_market(
     qty: float,
     pos_side: Optional[str] = None,
 ) -> Dict[str, Any]:
-
-    if hasattr(kernel_obj, "close_market") and callable(getattr(kernel_obj, "close_market")):
-        try:
-            return kernel_obj.close_market(symbol, side, qty, pos_side)
-        except Exception:
-            pass
-
-    close_side = "SHORT" if side == "LONG" else "LONG"
-    mark_px = get_live_price(kernel_obj, symbol)
-
-    for m_name in ["market_order", "create_order", "order", "place_order"]:
-        if hasattr(kernel_obj, m_name):
-            fn = getattr(kernel_obj, m_name)
-            res = fn(symbol, close_side, qty) if getattr(fn, '__code__', None) and fn.__code__.co_argcount >= 3 else fn(symbol=symbol, side=close_side, quantity=qty)
-            return {"avg": mark_px, "commission": 0.0}
-
-    req_fn = getattr(kernel_obj, "_request", None) or getattr(kernel_obj, "request", None) or getattr(kernel_obj, "post", None)
-    if req_fn:
-        res = req_fn("POST", "/fapi/v1/order", {"symbol": symbol, "side": close_side, "type": "MARKET", "quantity": str(qty)})
-        entry_px = float(res.get("avgPrice") or res.get("price") or mark_px)
-        return {"avg": entry_px, "commission": 0.0}
-
-    raise AttributeError("LiveKernel üzerinde kullanılabilir pozisyon kapatma fonksiyonu bulunamadı.")
+    return _safe_close_market(kernel_obj, symbol, side, qty, pos_side)
 
 
 # ── OpenRouter parliament (With Fallback Rotation) ───────────────────────────
@@ -848,7 +726,7 @@ def scan_cycle() -> None:
 
 def engine_loop() -> None:
     global engine_running
-    log("=== SOVEREIGN PRO v3.1 LIVE STARTED ===")
+    log("=== SOVEREIGN PRO v3.1 %s STARTED ===" % kernel.mode)
     log(
         "Market: USDT_M | Capital risk=%.0f%% | MaxPos=%d | Lev=%d-%d | TP=%.2f%% SL=%.2f%%"
         % (RISK_PCT * 100, MAX_POS, LEV_MIN, LEV_MAX, TP_PCT, SL_PCT)
@@ -878,7 +756,7 @@ app = Flask(__name__)
 
 DASH = """<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Helix Sovereign Pro LIVE</title>
+<title>Helix Sovereign Pro</title>
 <style>
 :root{--bg:#0b0f14;--p:#121821;--g:#b8ff3c;--r:#ff5c5c;--t:#e8eef5;--d:#8b98a8}
 body{margin:0;background:var(--bg);color:var(--t);font-family:ui-monospace,Menlo,monospace;padding:14px}
@@ -994,7 +872,10 @@ def api_scan():
 
 def main() -> None:
     global engine_running
-    log("Validating API connection...")
+    if kernel.mode not in {"TESTNET", "LIVE"}:
+        log("Execution mode must be TESTNET or LIVE; PAPER/SIMULATION is not an execution mode.")
+        sys.exit(2)
+    log("Validating selected-mode Binance API connection...")
     try:
         bal = kernel.balance_usdt()
         log("API OK. Balance: %s" % bal)
@@ -1008,12 +889,22 @@ def main() -> None:
 
     url = "http://127.0.0.1:%d/" % PORT
     log("=== SOVEREIGN PRO v3.1 STARTED ===")
-    log("Market: USDT_M | Base: https://fapi.binance.com | LIVE")
+    armed = (
+        ENV.get("TESTNET_ARMED") == "1" if kernel.mode == "TESTNET"
+        else ENV.get("LIVE_ARMED") == "1"
+    )
+    log("Market: USDT_M | Base: %s | Mode: %s | %s" % (
+        kernel.v["rest"], kernel.mode, "ARMED" if armed else "READ_ONLY"
+    ))
     log("WEB PANEL: %s" % url)
     log("OpenRouter agents: %s" % ("ON" if OPENROUTER_KEY else "OFF (tech only)"))
     print("\n>>> Tarayicide ac: %s\n" % url, flush=True)
 
-    app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True, use_reloader=False)
+    host = (ENV.get("HTTP_HOST") or "127.0.0.1").strip()
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        log("REMOTE BIND BLOCKED: Helix routes are local-only until an authenticated gateway is installed.")
+        raise RuntimeError("HTTP_HOST must be loopback for the unauthenticated local control panel")
+    app.run(host=host, port=PORT, debug=False, threaded=True, use_reloader=False)
 
 
 if __name__ == "__main__":

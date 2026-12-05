@@ -298,6 +298,8 @@ class LiveKernel:
             raise RuntimeError("stale-halt active %.0fs" % (self._stale_until - time.time()))
         self.bucket.take(weight, is_order)
         params = dict(params or {})
+        if signed and (not self.key or not self.secret):
+            raise RuntimeError("Signed Binance requests require credentials for the selected execution mode")
         if signed:
             params["timestamp"] = int(time.time() * 1000) + self._off
             params["recvWindow"] = self.recv

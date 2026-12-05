@@ -21,6 +21,7 @@ class ProtectiveKernel(NoNetworkKernel):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "1",
             }
         )
@@ -50,6 +51,7 @@ class OpenKernel(NoNetworkKernel):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "1",
             }
         )
@@ -101,6 +103,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "0",
             }
         )
@@ -120,6 +123,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "1",
             }
         )
@@ -131,6 +135,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "0",
             }
         )

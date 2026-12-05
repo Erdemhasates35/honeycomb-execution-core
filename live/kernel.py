@@ -281,8 +281,15 @@ class LiveKernel:
             return
         if not signed:
             raise RuntimeError("State-changing Binance requests must be signed")
-        if self.env.get("LIVE_ARMED") != "1":
-            raise RuntimeError("LIVE_ARMED=1 is required before any Binance state-changing request")
+        if self.mode == "TESTNET":
+            if self.env.get("TESTNET_ARMED") != "1":
+                raise RuntimeError("TESTNET_ARMED=1 is required for testnet mutations")
+            return
+        if self.mode == "LIVE":
+            if self.env.get("LIVE_ARMED") != "1":
+                raise RuntimeError("LIVE_ARMED=1 is required for production mutations")
+            return
+        raise RuntimeError("State-changing requests are disabled in %s mode" % self.mode)
 
     def _http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):
         method = method.upper()

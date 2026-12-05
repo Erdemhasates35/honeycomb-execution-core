@@ -187,23 +187,60 @@ def scan_symbol(symbol: str) -> None:
 
     equity = get_wallet_equity()
     tech = alpha_core.get_technical_decision(symbol, equity, open_positions_list())
-    if not tech["allow"]:
-        defense = tech.get("defense", 0)
+    if not isinstance(tech, dict):
+        sebep = "Teknik karar yükü geçersiz; emir kapalı."
+        log.error("AÇILMADI %s -> SEBEP: %s allow=False", symbol, sebep)
+        _log_decision(symbol, False, sebep, {"allow": False})
+        return
+
+    if tech.get("allow") is not True:
+        try:
+            defense = int(tech.get("defense") or 0)
+            atr_pct = float(tech.get("atr_pct") or 0.0)
+            tech_score = float(tech.get("tech_score") or 0.0)
+            confidence = float(tech.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            defense, atr_pct, tech_score, confidence = 0, 0.0, 0.0, 0.0
+        regime = str(tech.get("regime") or "UNKNOWN")
+        side = tech.get("side")
         if defense >= 2:
             kalan_dk = alpha_core.get_defense_remaining_sec() // 60
             sebep = (f"Koruma Modu (Sert Kilit) aktif — beklenti negatif ya da cüzdan tepe "
                      f"değerinden düştü. Kilit ~{kalan_dk} dk sonra kendiliğinden açılacak.")
-        elif tech["regime"] == "DEATH":
-            sebep = f"Piyasa çok durgun (ATR%={tech['atr_pct']:.3f}) — hareket masrafı karşılamıyor."
+        elif regime == "DEATH":
+            sebep = f"Piyasa çok durgun (ATR%={atr_pct:.3f}) — hareket masrafı karşılamıyor."
         elif tech.get("reason") == "Korelasyon kalkanı aktif":
             sebep = "Aynı gruptaki başka bir sembolde zaten aynı yönde pozisyon var."
         else:
-            yon_metni = "yön belirsiz" if tech["side"] is None else f'{tech["side"]} yönü zayıf'
-            esik = 54 if tech["regime"] == "RANGE" else 57
-            sebep = f"Teknik güven eşiği geçmedi ({yon_metni}, güven={tech['confidence']:.0f}, gereken>={esik})."
-        log.info("AÇILMADI %s -> SEBEP: %s [rejim=%s skor=%.1f]", symbol, sebep, tech["regime"], tech["tech_score"])
-        _log_decision(symbol, False, sebep, {"regime": tech["regime"], "tech_score": round(tech["tech_score"], 1),
-                                              "confidence": round(tech["confidence"], 1)})
+            yon_metni = "yön belirsiz" if side is None else f"{side} yönü zayıf"
+            esik = 54 if regime == "RANGE" else 57
+            sebep = f"Teknik güven eşiği geçmedi ({yon_metni}, güven={confidence:.0f}, gereken>={esik})."
+        log.info(
+            "AÇILMADI %s -> SEBEP: %s [allow=False side=%s rejim=%s skor=%.1f]",
+            symbol, sebep, side, regime, tech_score,
+        )
+        _log_decision(
+            symbol, False, sebep,
+            {
+                "allow": False,
+                "side": side,
+                "regime": regime,
+                "atr_pct": round(atr_pct, 6),
+                "tech_score": round(tech_score, 1),
+                "confidence": round(confidence, 1),
+            },
+        )
+        return
+
+    required_fields = (
+        "side", "regime", "atr_pct", "tech_score", "confidence",
+        "indicators", "tf_details", "risk_mult", "tp_atr_mult", "sl_atr_mult",
+    )
+    missing_fields = [name for name in required_fields if name not in tech]
+    if missing_fields or tech.get("side") not in {"LONG", "SHORT"}:
+        sebep = "Teknik karar şeması eksik/geçersiz; emir fail-closed reddedildi."
+        log.error("AÇILMADI %s -> SEBEP: %s missing=%s", symbol, sebep, missing_fields)
+        _log_decision(symbol, False, sebep, {"allow": False, "missing_fields": missing_fields})
         return
 
     snapshot = {

@@ -27,7 +27,7 @@ def get_live_price(kernel_obj: Any, symbol: str) -> float:
     venue_map = getattr(kernel_obj, "v", None)
     base_url = venue_map.get("rest") if isinstance(venue_map, dict) else None
     if not isinstance(base_url, str) or not base_url.startswith("https://"):
-        return 0.0
+        raise RuntimeError("Selected execution mode has no valid Binance REST base URL")
 
     venue = str(getattr(kernel_obj, "venue", "usdt")).lower()
     path = "/dapi/v1/ticker/price" if venue == "coin" else "/fapi/v1/ticker/price"
@@ -41,9 +41,11 @@ def get_live_price(kernel_obj: Any, symbol: str) -> float:
         with urllib.request.urlopen(request, timeout=4) as response:
             payload = json.loads(response.read().decode("utf-8"))
         value = float(payload.get("price", 0))
-        return value if math.isfinite(value) and value > 0 else 0.0
-    except Exception:
-        return 0.0
+        if not math.isfinite(value) or value <= 0:
+            raise RuntimeError("Binance returned an invalid market price")
+        return value
+    except Exception as exc:
+        raise RuntimeError("Market price unavailable from the selected Binance endpoint") from exc
 
 
 def safe_open_market(

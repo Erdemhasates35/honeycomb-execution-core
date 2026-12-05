@@ -25,6 +25,16 @@ class ProtectiveKernel(NoNetworkKernel):
                 "LIVE_ARMED": "1",
             }
         )
+        # Deterministic exchange metadata fixture: tests must never depend on
+        # Binance geolocation, availability, or live exchangeInfo responses.
+        self._filters["BTCUSDT"] = {
+            "stepSize": 0.001,
+            "minQty": 0.001,
+            "marketStepSize": 0.001,
+            "marketMinQty": 0.001,
+            "minNotional": 5.0,
+            "tickSize": 0.01,
+        }
 
     def _http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):
         if method == "POST" and path == self.v["order"]:
@@ -55,6 +65,15 @@ class OpenKernel(NoNetworkKernel):
                 "LIVE_ARMED": "1",
             }
         )
+        # Keep open/protection/flatten tests entirely offline and reproducible.
+        self._filters["BTCUSDT"] = {
+            "stepSize": 0.001,
+            "minQty": 0.001,
+            "marketStepSize": 0.001,
+            "marketMinQty": 0.001,
+            "minNotional": 5.0,
+            "tickSize": 0.01,
+        }
         self.flock = LockStub()
 
     def balance_usdt(self):

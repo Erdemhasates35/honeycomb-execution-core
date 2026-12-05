@@ -36,6 +36,13 @@ class ProtectiveKernel(NoNetworkKernel):
             "tickSize": 0.01,
         }
 
+    def position_mode(self, dual=None):
+        # Deterministic one-way-mode fixture; do not call the authenticated
+        # account endpoint from a unit test.
+        if dual is None:
+            return False
+        return bool(dual)
+
     def _http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):
         if method == "POST" and path == self.v["order"]:
             if params and params.get("type") == self.fail_kind:

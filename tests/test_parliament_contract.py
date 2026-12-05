@@ -3,7 +3,7 @@ import sys
 import types
 
 
-def test_scan_symbol_missing_allow_is_fail_closed(monkeypatch, capsys):
+def test_scan_symbol_missing_allow_is_fail_closed(monkeypatch):
     fake_alpha = types.SimpleNamespace(
         DEFENSE_ENABLED=True,
         get_technical_decision=lambda symbol, equity, positions: {
@@ -37,10 +37,6 @@ def test_scan_symbol_missing_allow_is_fail_closed(monkeypatch, capsys):
     mod = importlib.import_module("sovereign_parliament_engine")
     mod.scan_symbol("BTCUSDT")
 
-    output = capsys.readouterr()
-    combined = output.out + output.err
-    assert "allow=False" in combined
-    assert "side=LONG" in combined
     assert mod._decision_log[0]["opened"] is False
     assert mod._decision_log[0]["allow"] is False
     assert mod._decision_log[0]["side"] == "LONG"

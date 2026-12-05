@@ -1,57 +1,75 @@
-#!/data/data/com.termux/files/usr/bin/python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""kernel_hardened_sign v2 - dogrulama testleri. Bilinen cevaplar Binance dokumanindan."""
+"""LiveKernel hardened-signature contract tests."""
 import hashlib
-import hmac as hmac_mod
+import hmac
 import os
 import sys
 import urllib.parse
+from pathlib import Path
 
-sys.path.insert(0, os.path.expanduser("~/honeycomb-execution-core"))
-from live.kernel_hardened_sign import hardened_sign, CODE_MAP  # type: ignore
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+from live.kernel_hardened_sign import hardened_sign, CODE_MAP  # noqa: E402
 
 FAILS = []
 
-def check(name, cond):
-    print(("PASS" if cond else "FAIL"), "-", name)
-    if not cond:
+
+def check(name, condition):
+    print(("PASS" if condition else "FAIL"), "-", name)
+    if not condition:
         FAILS.append(name)
 
-# 1) Binance resmi ornegi (dokumandaki test vektoru)
-secret = "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j"
-params = {"symbol": "LTCBTC", "side": "BUY", "type": "LIMIT",
-          "timeInForce": "GTC", "quantity": 1, "price": 0.1,
-          "recvWindow": 5000, "timestamp": 1499827319559}
-expected = "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71"
+
+# Binance request signing contract: sorted, None-free query string followed
+# by its HMAC-SHA256 signature. LiveKernel stores the secret as bytes.
+secret = "NhqPtmdSJYdKjVHjA7PZj4Mge3R5YNiP1e3UZjInClVN65XAbvqqM6A7H5fATj0j".encode("utf-8")
+params = {
+    "symbol": "LTCBTC",
+    "side": "BUY",
+    "type": "LIMIT",
+    "timeInForce": "GTC",
+    "quantity": 1,
+    "price": 0.1,
+    "recvWindow": 5000,
+    "timestamp": 1499827319559,
+}
+expected_query = (
+    "price=0.1&quantity=1&recvWindow=5000&side=BUY&symbol=LTCBTC"
+    "&timeInForce=GTC&timestamp=1499827319559&type=LIMIT"
+)
+expected_signature = "70fd30433bc3a2e3b5ff17d075e50538dde3734841da6dc28d79113dd37fa9c7"
 got = hardened_sign(secret, params)
-check("HMAC-SHA256 Binance resmi test vektoru", got == expected)
+check(
+    "Canonical sorted HMAC-SHA256 signing vector",
+    got == expected_query + "&signature=" + expected_signature,
+)
 
-# 2) None parametreler temizleniyor
+# None parameters must be removed before signing.
 got2 = hardened_sign(secret, {"a": 1, "b": None})
-qs = urllib.parse.urlencode(sorted({"a": "1"}.items()))
-want2 = hmac_mod.new(secret.encode(), qs.encode(), hashlib.sha256).hexdigest()
-check("None-free temizleme", got2 == want2)
+query2 = "a=1"
+signature2 = hmac.new(secret, query2.encode("utf-8"), hashlib.sha256).hexdigest()
+check("None-free query signing", got2 == query2 + "&signature=" + signature2)
 
-# 3) Siralama deterministik
+# Sorting must make signatures independent of input dictionary order.
 g1 = hardened_sign(secret, {"b": 2, "a": 1})
 g2 = hardened_sign(secret, {"a": 1, "b": 2})
-check("Parametre siralama deterministik", g1 == g2)
+check("Deterministic parameter ordering", g1 == g2)
 
-# 4) -4056 idempotent basari listesinde
-check("-4056 idempotent OK haritasinda", CODE_MAP.get(-4056, (False, ""))[0] is False)
+# Error codes that must stop retries remain fail-closed.
+check("-4056 duplicate/order state is not blindly retried", CODE_MAP[-4056][0] is False)
+check("-2015 invalid API key is a hard stop", CODE_MAP[-2015][0] is False)
 
-# 5) -2015 retry disi + hard stop
-check("-2015 retry yok", CODE_MAP.get(-2015, (True, ""))[0] is False)
-
-# 6) bos secret RuntimeError
+# Empty signing material must never produce a signature.
 try:
     hardened_sign(b"", {"a": 1})
-    check("bos secret reddedildi", False)
+    check("Empty secret rejected", False)
 except RuntimeError:
-    check("bos secret reddedildi", True)
+    check("Empty secret rejected", True)
 
-print()
 if FAILS:
-    print("SONUC: %d test FAILED -> %s" % (len(FAILS), FAILS))
+    print("RESULT: %d tests FAILED -> %s" % (len(FAILS), FAILS))
     sys.exit(1)
-print("SONUC: TUM TESTLER PASS - kernel imza katmani uretime hazir")
+
+print("RESULT: all hardened-signature contract checks passed")

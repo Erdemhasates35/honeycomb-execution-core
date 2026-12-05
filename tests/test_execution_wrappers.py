@@ -61,7 +61,8 @@ class ExecutionWrapperTests(unittest.TestCase):
                 raise RuntimeError("mark unavailable")
 
         with patch.object(wrappers.urllib.request, "urlopen") as urlopen:
-            self.assertEqual(wrappers.get_live_price(Kernel(), "BTCUSDT"), 0.0)
+            with self.assertRaisesRegex(RuntimeError, "no valid Binance REST base URL"):
+                wrappers.get_live_price(Kernel(), "BTCUSDT")
             urlopen.assert_not_called()
 
     def test_legacy_quantity_fallback_is_disabled(self):

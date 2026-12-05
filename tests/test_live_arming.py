@@ -49,6 +49,11 @@ class ProtectiveKernel(NoNetworkKernel):
                 raise RuntimeError("exchange rejected protective order")
             self.next_order_id += 1
             return {"orderId": self.next_order_id, "status": "NEW"}
+        if method == "POST" and path == self.v["algoOrder"]:
+            if params and params.get("type") == self.fail_kind:
+                raise RuntimeError("exchange rejected protective order")
+            self.next_order_id += 1
+            return {"algoId": self.next_order_id, "algoStatus": "NEW"}
         raise AssertionError("unexpected exchange call: %s %s" % (method, path))
 
 
@@ -202,7 +207,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
         result = kernel.place_protect("BTCUSDT", "LONG", 100.0, 110.0, 90.0)
         self.assertEqual(len(result), 2)
         self.assertEqual({item["type"] for item in result}, {"TAKE_PROFIT_MARKET", "STOP_MARKET"})
-        self.assertTrue(all(item["orderId"] for item in result))
+        self.assertTrue(all(item["algoId"] for item in result))
 
     def test_open_market_attempts_emergency_flatten_if_protection_fails(self):
         kernel = OpenKernel()

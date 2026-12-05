@@ -106,6 +106,8 @@ def _generic_checks(path: Path, text: str) -> dict[str, bool]:
 def evaluate_file(path: Path, root: Path) -> dict[str, Any]:
     text = _read(path)
     checks = _generic_checks(path, text)
+    # Resolve the test suite from the repository root, not a file-dependent parent.
+    checks["tests"] = (root / "tests").is_dir()
     passed = sum(checks.values())
     score = round(10.0 * passed / len(checks), 2)
     if path.relative_to(root).as_posix() in CORE and score < 9.0:

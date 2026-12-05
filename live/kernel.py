@@ -96,20 +96,123 @@ class SingleFlight:
 
 class LiveKernel:
     def __init__(self, venue="usdt", api_key=None, api_secret=None, env=None, log_fn=None):
-        self.env = env or load_env()
-        self.venue = venue if venue in VENUES else "usdt"
-        self.v = VENUES[self.venue]
-        self.key = (api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or "").strip()
-        # BINANCE_SECRET_KEY alias eklendi — .env tutarsızlığını engeller
-        raw_sec = (
-            api_secret
-            or self.env.get("BINANCE_SECRET_KEY")
-            or self.env.get("BINANCE_API_SECRET")
-            or self.env.get("BINANCE_SECRET")
-            or self.env.get("API_SECRET")
-            or ""
-        ).strip()
-        self.secret = raw_sec.encode("utf-8")
+        self.env = env if env is not None else load_env()
+        self.venue = str(venue or "usdt").strip().lower()
+        if self.venue not in VENUES:
+            raise ValueError("Unsupported Binance venue: %s" % self.venue)
+
+        self.mode = str(
+            self.env.get("EXECUTION_MODE")
+            or self.env.get("HONEYCOMB_MODE")
+            or "PAPER"
+        ).strip().upper()
+        if self.mode not in {"PAPER", "TEST", "SIMULATION", "TESTNET", "LIVE"}:
+            raise ValueError("Unsupported EXECUTION_MODE: %s" % self.mode)
+
+        # Copy the venue map per instance: mode-specific URLs must never mutate globals.
+        self.v = dict(VENUES[self.venue])
+        testnet_hosts = {
+            "demo-fapi.binance.com",
+            "demo-dapi.binance.com",
+            "testnet.binancefuture.com",
+        }
+
+        if self.mode == "TESTNET":
+            if self.venue == "usdt":
+                base_url = self.env.get("BINANCE_TESTNET_URL") or "https://demo-fapi.binance.com"
+                allowed_hosts = {"demo-fapi.binance.com", "testnet.binancefuture.com"}
+                ws_url = self.env.get("BINANCE_TESTNET_WSS_URL") or "wss://demo-fstream.binance.com"
+                selected_key = self.env.get("BINANCE_TESTNET_API_KEY") or ""
+                selected_secret = (
+                    self.env.get("BINANCE_TESTNET_API_SECRET")
+                    or self.env.get("BINANCE_TESTNET_SECRET")
+                    or ""
+                )
+            else:
+                base_url = self.env.get("BINANCE_COIN_TESTNET_URL") or "https://demo-dapi.binance.com"
+                allowed_hosts = {"demo-dapi.binance.com"}
+                ws_url = self.env.get("BINANCE_COIN_TESTNET_WSS_URL") or "wss://demo-dstream.binance.com"
+                selected_key = (
+                    self.env.get("BINANCE_COIN_TESTNET_API_KEY")
+                    or self.env.get("BINANCE_TESTNET_API_KEY")
+                    or ""
+                )
+                selected_secret = (
+                    self.env.get("BINANCE_COIN_TESTNET_API_SECRET")
+                    or self.env.get("BINANCE_TESTNET_API_SECRET")
+                    or self.env.get("BINANCE_TESTNET_SECRET")
+                    or ""
+                )
+            parsed = urllib.parse.urlparse(base_url)
+            if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
+                raise ValueError("TESTNET mode rejected non-testnet Binance URL: %s" % base_url)
+            self.v["rest"] = base_url.rstrip("/")
+            if "ws" in self.v:
+                self.v["ws"] = ws_url
+            if api_key and str(api_key).strip() != str(selected_key).strip():
+                raise RuntimeError("Explicit API key does not match TESTNET credentials")
+            explicit_secret = api_secret.decode("utf-8") if isinstance(api_secret, bytes) else str(api_secret or "").strip()
+            if explicit_secret and explicit_secret != str(selected_secret).strip():
+                raise RuntimeError("Explicit API secret does not match TESTNET credentials")
+            key = selected_key
+            raw_sec = selected_secret
+            if not key or not raw_sec:
+                raise RuntimeError("TESTNET requires BINANCE_TESTNET_API_KEY and BINANCE_TESTNET_API_SECRET")
+
+        elif self.mode == "LIVE":
+            base_url = (
+                self.env.get("BINANCE_COIN_BASE_URL") if self.venue == "coin"
+                else self.env.get("BINANCE_BASE_URL")
+            ) or self.v["rest"]
+            parsed = urllib.parse.urlparse(base_url)
+            expected_live_host = "dapi.binance.com" if self.venue == "coin" else "fapi.binance.com"
+            if parsed.scheme != "https" or parsed.hostname != expected_live_host:
+                raise ValueError(
+                    "LIVE mode requires the official Binance host %s; received %s"
+                    % (expected_live_host, base_url)
+                )
+            self.v["rest"] = base_url.rstrip("/")
+            if "ws" in self.v:
+                ws_key = "BINANCE_COIN_WSS_URL" if self.venue == "coin" else "BINANCE_WSS_URL"
+                if self.env.get(ws_key):
+                    self.v["ws"] = self.env[ws_key]
+            key = api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or ""
+            raw_sec = (
+                api_secret
+                or self.env.get("BINANCE_SECRET_KEY")
+                or self.env.get("BINANCE_API_SECRET")
+                or self.env.get("BINANCE_SECRET")
+                or self.env.get("API_SECRET")
+                or ""
+            )
+            if not key or not raw_sec:
+                raise RuntimeError("LIVE requires production Binance API credentials")
+
+        else:
+            # PAPER/TEST/SIMULATION is read-only; it can never authorize mutations.
+            base_url = (
+                self.env.get("BINANCE_COIN_BASE_URL") if self.venue == "coin"
+                else self.env.get("BINANCE_BASE_URL")
+            ) or self.v["rest"]
+            parsed = urllib.parse.urlparse(base_url)
+            allowed_read_hosts = {"fapi.binance.com", "dapi.binance.com"}
+            if parsed.scheme != "https" or parsed.hostname not in allowed_read_hosts:
+                raise ValueError("Binance read-only base URL must use an official Binance HTTPS host")
+            self.v["rest"] = base_url.rstrip("/")
+            key = api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or ""
+            raw_sec = (
+                api_secret
+                or self.env.get("BINANCE_SECRET_KEY")
+                or self.env.get("BINANCE_API_SECRET")
+                or self.env.get("BINANCE_SECRET")
+                or self.env.get("API_SECRET")
+                or ""
+            )
+
+        self.key = str(key or "").strip()
+        if isinstance(raw_sec, bytes):
+            raw_sec = raw_sec.decode("utf-8")
+        self.secret = str(raw_sec or "").strip().encode("utf-8")
         self.recv = int(self.env.get("RECV_WINDOW", "10000"))
         self.bucket = TokenBucket()
         self.flock = SingleFlight()
@@ -183,8 +286,15 @@ class LiveKernel:
             return
         if not signed:
             raise RuntimeError("State-changing Binance requests must be signed")
-        if self.env.get("LIVE_ARMED") != "1":
-            raise RuntimeError("LIVE_ARMED=1 is required before any Binance state-changing request")
+        if self.mode == "TESTNET":
+            if self.env.get("TESTNET_ARMED") != "1":
+                raise RuntimeError("TESTNET_ARMED=1 is required for testnet mutations")
+            return
+        if self.mode == "LIVE":
+            if self.env.get("LIVE_ARMED") != "1":
+                raise RuntimeError("LIVE_ARMED=1 is required for production mutations")
+            return
+        raise RuntimeError("State-changing requests are disabled in %s mode" % self.mode)
 
     def _http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):
         method = method.upper()
@@ -193,6 +303,8 @@ class LiveKernel:
             raise RuntimeError("stale-halt active %.0fs" % (self._stale_until - time.time()))
         self.bucket.take(weight, is_order)
         params = dict(params or {})
+        if signed and (not self.key or not self.secret):
+            raise RuntimeError("Signed Binance requests require credentials for the selected execution mode")
         if signed:
             params["timestamp"] = int(time.time() * 1000) + self._off
             params["recvWindow"] = self.recv

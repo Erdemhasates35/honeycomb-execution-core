@@ -23,18 +23,18 @@ params = {"symbol": "LTCBTC", "side": "BUY", "type": "LIMIT",
           "timeInForce": "GTC", "quantity": 1, "price": 0.1,
           "recvWindow": 5000, "timestamp": 1499827319559}
 expected = "c8db56825ae71d6d79447849e617115f4a920fa2acdcab2b053c4b2838bd6b71"
-got = hardened_sign(secret, params)
+got = hardened_sign(secret.encode(), params)
 check("HMAC-SHA256 Binance resmi test vektoru", got == expected)
 
 # 2) None parametreler temizleniyor
-got2 = hardened_sign(secret, {"a": 1, "b": None})
+got2 = hardened_sign(secret.encode(), {"a": 1, "b": None})
 qs = urllib.parse.urlencode(sorted({"a": "1"}.items()))
 want2 = hmac_mod.new(secret.encode(), qs.encode(), hashlib.sha256).hexdigest()
 check("None-free temizleme", got2 == want2)
 
 # 3) Siralama deterministik
-g1 = hardened_sign(secret, {"b": 2, "a": 1})
-g2 = hardened_sign(secret, {"a": 1, "b": 2})
+g1 = hardened_sign(secret.encode(), {"b": 2, "a": 1})
+g2 = hardened_sign(secret.encode(), {"a": 1, "b": 2})
 check("Parametre siralama deterministik", g1 == g2)
 
 # 4) -4056 idempotent basari listesinde

@@ -33,6 +33,11 @@ from live.kernel import (
     CircuitBreaker,
     CryptographicAuditLedger,
 )
+from live.execution_wrappers import (
+    get_live_price as _get_live_price,
+    safe_open_market as _safe_open_market,
+    safe_close_market as _safe_close_market,
+)
 
 # İsteğe bağlı: .env yükleme
 try:
@@ -199,7 +204,7 @@ def _load_env() -> Dict[str, str]:
                     k, v = line.split("=", 1)
                     env[k.strip()] = v.strip().split("#")[0].strip()
     for k, v in os.environ.items():
-        env.setdefault(k, v)
+        env[k] = v
     return env
 
 
@@ -260,12 +265,6 @@ AGENTS = [
         "task": "risk_story_and_veto",
     },
 ]
-
-if not API_KEY or not API_SEC:
-    print("=" * 60)
-    print("SOVEREIGN PRO v3.1 BASLATILAMADI — API_KEY / SECRET_KEY EKSIK")
-    print("=" * 60)
-    sys.exit(1)
 
 # ── state ─────────────────────────────────────────────────────────────────────
 lock = threading.RLock()
@@ -727,7 +726,7 @@ def scan_cycle() -> None:
 
 def engine_loop() -> None:
     global engine_running
-    log("=== SOVEREIGN PRO v3.1 LIVE STARTED ===")
+    log("=== SOVEREIGN PRO v3.1 %s STARTED ===" % kernel.mode)
     log(
         "Market: USDT_M | Capital risk=%.0f%% | MaxPos=%d | Lev=%d-%d | TP=%.2f%% SL=%.2f%%"
         % (RISK_PCT * 100, MAX_POS, LEV_MIN, LEV_MAX, TP_PCT, SL_PCT)
@@ -757,7 +756,7 @@ app = Flask(__name__)
 
 DASH = """<!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Helix Sovereign Pro LIVE</title>
+<title>Helix Sovereign Pro</title>
 <style>
 :root{--bg:#0b0f14;--p:#121821;--g:#b8ff3c;--r:#ff5c5c;--t:#e8eef5;--d:#8b98a8}
 body{margin:0;background:var(--bg);color:var(--t);font-family:ui-monospace,Menlo,monospace;padding:14px}

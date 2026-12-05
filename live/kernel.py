@@ -3,6 +3,7 @@
 """Honeycomb Live Kernel — dual-venue HMAC. No ghost fills. Exchange protect. Fill ledger."""
 from __future__ import annotations
 import fcntl, hashlib, hmac, json, math, os, threading, time, urllib.error, urllib.parse, urllib.request
+from decimal import Decimal, ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR
 from typing import Any, Dict, List, Optional, Tuple
 
 VENUES = {
@@ -10,6 +11,8 @@ VENUES = {
         "rest": "https://fapi.binance.com", "time": "/fapi/v1/time", "order": "/fapi/v1/order",
         "balance": "/fapi/v2/balance", "position": "/fapi/v2/positionRisk", "account": "/fapi/v2/account",
         "userTrades": "/fapi/v1/userTrades", "premium": "/fapi/v1/premiumIndex",
+        "algoOrder": "/fapi/v1/algoOrder", "allAlgoOpen": "/fapi/v1/algoOpenOrders",
+        "openAlgo": "/fapi/v1/openAlgoOrders", "allAlgo": "/fapi/v1/allAlgoOrders",
         "exchangeInfo": "/fapi/v1/exchangeInfo", "leverage": "/fapi/v1/leverage",
         "dual": "/fapi/v1/positionSide/dual", "allOpen": "/fapi/v1/allOpenOrders",
         "bookTicker": "/fapi/v1/ticker/bookTicker", "klines": "/fapi/v1/klines",
@@ -19,6 +22,8 @@ VENUES = {
         "rest": "https://dapi.binance.com", "time": "/dapi/v1/time", "order": "/dapi/v1/order",
         "balance": "/dapi/v1/balance", "position": "/dapi/v1/positionRisk", "account": "/dapi/v1/account",
         "userTrades": "/dapi/v1/userTrades", "premium": "/dapi/v1/premiumIndex",
+        "algoOrder": "/dapi/v1/algoOrder", "allAlgoOpen": "/dapi/v1/algoOpenOrders",
+        "openAlgo": "/dapi/v1/openAlgoOrders", "allAlgo": "/dapi/v1/allAlgoOrders",
         "exchangeInfo": "/dapi/v1/exchangeInfo", "leverage": "/dapi/v1/leverage",
         "dual": "/dapi/v1/positionSide/dual", "allOpen": "/dapi/v1/allOpenOrders",
         "bookTicker": "/dapi/v1/ticker/bookTicker", "klines": "/dapi/v1/klines",
@@ -96,20 +101,123 @@ class SingleFlight:
 
 class LiveKernel:
     def __init__(self, venue="usdt", api_key=None, api_secret=None, env=None, log_fn=None):
-        self.env = env or load_env()
-        self.venue = venue if venue in VENUES else "usdt"
-        self.v = VENUES[self.venue]
-        self.key = (api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or "").strip()
-        # BINANCE_SECRET_KEY alias eklendi — .env tutarsızlığını engeller
-        raw_sec = (
-            api_secret
-            or self.env.get("BINANCE_SECRET_KEY")
-            or self.env.get("BINANCE_API_SECRET")
-            or self.env.get("BINANCE_SECRET")
-            or self.env.get("API_SECRET")
-            or ""
-        ).strip()
-        self.secret = raw_sec.encode("utf-8")
+        self.env = env if env is not None else load_env()
+        self.venue = str(venue or "usdt").strip().lower()
+        if self.venue not in VENUES:
+            raise ValueError("Unsupported Binance venue: %s" % self.venue)
+
+        self.mode = str(
+            self.env.get("EXECUTION_MODE")
+            or self.env.get("HONEYCOMB_MODE")
+            or "PAPER"
+        ).strip().upper()
+        if self.mode not in {"PAPER", "TEST", "SIMULATION", "TESTNET", "LIVE"}:
+            raise ValueError("Unsupported EXECUTION_MODE: %s" % self.mode)
+
+        # Copy the venue map per instance: mode-specific URLs must never mutate globals.
+        self.v = dict(VENUES[self.venue])
+        testnet_hosts = {
+            "demo-fapi.binance.com",
+            "demo-dapi.binance.com",
+            "testnet.binancefuture.com",
+        }
+
+        if self.mode == "TESTNET":
+            if self.venue == "usdt":
+                base_url = self.env.get("BINANCE_TESTNET_URL") or "https://demo-fapi.binance.com"
+                allowed_hosts = {"demo-fapi.binance.com", "testnet.binancefuture.com"}
+                ws_url = self.env.get("BINANCE_TESTNET_WSS_URL") or "wss://demo-fstream.binance.com"
+                selected_key = self.env.get("BINANCE_TESTNET_API_KEY") or ""
+                selected_secret = (
+                    self.env.get("BINANCE_TESTNET_API_SECRET")
+                    or self.env.get("BINANCE_TESTNET_SECRET")
+                    or ""
+                )
+            else:
+                base_url = self.env.get("BINANCE_COIN_TESTNET_URL") or "https://demo-dapi.binance.com"
+                allowed_hosts = {"demo-dapi.binance.com"}
+                ws_url = self.env.get("BINANCE_COIN_TESTNET_WSS_URL") or "wss://demo-dstream.binance.com"
+                selected_key = (
+                    self.env.get("BINANCE_COIN_TESTNET_API_KEY")
+                    or self.env.get("BINANCE_TESTNET_API_KEY")
+                    or ""
+                )
+                selected_secret = (
+                    self.env.get("BINANCE_COIN_TESTNET_API_SECRET")
+                    or self.env.get("BINANCE_TESTNET_API_SECRET")
+                    or self.env.get("BINANCE_TESTNET_SECRET")
+                    or ""
+                )
+            parsed = urllib.parse.urlparse(base_url)
+            if parsed.scheme != "https" or parsed.hostname not in allowed_hosts:
+                raise ValueError("TESTNET mode rejected non-testnet Binance URL: %s" % base_url)
+            self.v["rest"] = base_url.rstrip("/")
+            if "ws" in self.v:
+                self.v["ws"] = ws_url
+            if api_key and str(api_key).strip() != str(selected_key).strip():
+                raise RuntimeError("Explicit API key does not match TESTNET credentials")
+            explicit_secret = api_secret.decode("utf-8") if isinstance(api_secret, bytes) else str(api_secret or "").strip()
+            if explicit_secret and explicit_secret != str(selected_secret).strip():
+                raise RuntimeError("Explicit API secret does not match TESTNET credentials")
+            key = selected_key
+            raw_sec = selected_secret
+            if not key or not raw_sec:
+                raise RuntimeError("TESTNET requires BINANCE_TESTNET_API_KEY and BINANCE_TESTNET_API_SECRET")
+
+        elif self.mode == "LIVE":
+            base_url = (
+                self.env.get("BINANCE_COIN_BASE_URL") if self.venue == "coin"
+                else self.env.get("BINANCE_BASE_URL")
+            ) or self.v["rest"]
+            parsed = urllib.parse.urlparse(base_url)
+            expected_live_host = "dapi.binance.com" if self.venue == "coin" else "fapi.binance.com"
+            if parsed.scheme != "https" or parsed.hostname != expected_live_host:
+                raise ValueError(
+                    "LIVE mode requires the official Binance host %s; received %s"
+                    % (expected_live_host, base_url)
+                )
+            self.v["rest"] = base_url.rstrip("/")
+            if "ws" in self.v:
+                ws_key = "BINANCE_COIN_WSS_URL" if self.venue == "coin" else "BINANCE_WSS_URL"
+                if self.env.get(ws_key):
+                    self.v["ws"] = self.env[ws_key]
+            key = api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or ""
+            raw_sec = (
+                api_secret
+                or self.env.get("BINANCE_SECRET_KEY")
+                or self.env.get("BINANCE_API_SECRET")
+                or self.env.get("BINANCE_SECRET")
+                or self.env.get("API_SECRET")
+                or ""
+            )
+            if not key or not raw_sec:
+                raise RuntimeError("LIVE requires production Binance API credentials")
+
+        else:
+            # PAPER/TEST/SIMULATION is read-only; it can never authorize mutations.
+            base_url = (
+                self.env.get("BINANCE_COIN_BASE_URL") if self.venue == "coin"
+                else self.env.get("BINANCE_BASE_URL")
+            ) or self.v["rest"]
+            parsed = urllib.parse.urlparse(base_url)
+            allowed_read_hosts = {"fapi.binance.com", "dapi.binance.com"}
+            if parsed.scheme != "https" or parsed.hostname not in allowed_read_hosts:
+                raise ValueError("Binance read-only base URL must use an official Binance HTTPS host")
+            self.v["rest"] = base_url.rstrip("/")
+            key = api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or ""
+            raw_sec = (
+                api_secret
+                or self.env.get("BINANCE_SECRET_KEY")
+                or self.env.get("BINANCE_API_SECRET")
+                or self.env.get("BINANCE_SECRET")
+                or self.env.get("API_SECRET")
+                or ""
+            )
+
+        self.key = str(key or "").strip()
+        if isinstance(raw_sec, bytes):
+            raw_sec = raw_sec.decode("utf-8")
+        self.secret = str(raw_sec or "").strip().encode("utf-8")
         self.recv = int(self.env.get("RECV_WINDOW", "10000"))
         self.bucket = TokenBucket()
         self.flock = SingleFlight()
@@ -183,8 +291,15 @@ class LiveKernel:
             return
         if not signed:
             raise RuntimeError("State-changing Binance requests must be signed")
-        if self.env.get("LIVE_ARMED") != "1":
-            raise RuntimeError("LIVE_ARMED=1 is required before any Binance state-changing request")
+        if self.mode == "TESTNET":
+            if self.env.get("TESTNET_ARMED") != "1":
+                raise RuntimeError("TESTNET_ARMED=1 is required for testnet mutations")
+            return
+        if self.mode == "LIVE":
+            if self.env.get("LIVE_ARMED") != "1":
+                raise RuntimeError("LIVE_ARMED=1 is required for production mutations")
+            return
+        raise RuntimeError("State-changing requests are disabled in %s mode" % self.mode)
 
     def _http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):
         method = method.upper()
@@ -193,6 +308,8 @@ class LiveKernel:
             raise RuntimeError("stale-halt active %.0fs" % (self._stale_until - time.time()))
         self.bucket.take(weight, is_order)
         params = dict(params or {})
+        if signed and (not self.key or not self.secret):
+            raise RuntimeError("Signed Binance requests require credentials for the selected execution mode")
         if signed:
             params["timestamp"] = int(time.time() * 1000) + self._off
             params["recvWindow"] = self.recv
@@ -231,52 +348,128 @@ class LiveKernel:
         raise RuntimeError("net fail after retries: %s" % last_err)
 
     def get_filters(self, symbol):
-        if symbol in self._filters: return self._filters[symbol]
+        if symbol in self._filters:
+            return self._filters[symbol]
         try:
             info = self._http("GET", self.v["exchangeInfo"], {}, signed=False, weight=10)
-            for s in info.get("symbols", []):
-                if s.get("symbol") != symbol: continue
-                f = dict(DEFAULT_FILTER)
-                for fl in s.get("filters", []):
-                    t = fl.get("filterType")
-                    if t == "LOT_SIZE":
-                        f["stepSize"] = float(fl.get("stepSize", f["stepSize"]))
-                        f["minQty"] = float(fl.get("minQty", f["minQty"]))
-                    elif t == "MIN_NOTIONAL" or t == "NOTIONAL":
-                        f["minNotional"] = float(fl.get("notional", fl.get("minNotional", f["minNotional"])))
-                    elif t == "PRICE_FILTER":
-                        f["tickSize"] = float(fl.get("tickSize", f["tickSize"]))
-                self._filters[symbol] = f
-                return f
-        except Exception as e:
-            self.log("filters fallback %s: %s" % (symbol, e))
-        self._filters[symbol] = dict(DEFAULT_FILTER)
-        return self._filters[symbol]
+        except Exception as exc:
+            raise RuntimeError("Binance exchangeInfo unavailable; order sizing is blocked") from exc
+
+        symbol_info = next(
+            (item for item in info.get("symbols", []) if item.get("symbol") == symbol),
+            None,
+        )
+        if symbol_info is None:
+            raise ValueError("Symbol %s is absent from Binance exchangeInfo" % symbol)
+
+        lot_filter = None
+        market_lot_filter = None
+        tick_size = None
+        min_notional = 0.0
+        for item in symbol_info.get("filters", []):
+            kind = item.get("filterType")
+            if kind == "LOT_SIZE":
+                lot_filter = {
+                    "stepSize": float(item.get("stepSize", 0)),
+                    "minQty": float(item.get("minQty", 0)),
+                }
+            elif kind == "MARKET_LOT_SIZE":
+                market_lot_filter = {
+                    "stepSize": float(item.get("stepSize", 0)),
+                    "minQty": float(item.get("minQty", 0)),
+                }
+            elif kind == "PRICE_FILTER":
+                tick_size = float(item.get("tickSize", 0))
+            elif kind in ("MIN_NOTIONAL", "NOTIONAL"):
+                min_notional = float(item.get("notional", item.get("minNotional", 0)) or 0)
+
+        if lot_filter is None or tick_size is None:
+            raise RuntimeError("Required LOT_SIZE/PRICE_FILTER missing for %s" % symbol)
+        if (
+            not math.isfinite(lot_filter["stepSize"]) or lot_filter["stepSize"] <= 0
+            or not math.isfinite(lot_filter["minQty"]) or lot_filter["minQty"] <= 0
+            or not math.isfinite(tick_size) or tick_size <= 0
+            or not math.isfinite(min_notional) or min_notional < 0
+        ):
+            raise RuntimeError("Binance returned invalid symbol filters for %s" % symbol)
+
+        # MARKET_LOT_SIZE is authoritative for market orders when populated;
+        # Binance symbols with zero/absent market filters use the exchange LOT_SIZE.
+        if (
+            market_lot_filter is None
+            or not math.isfinite(market_lot_filter["stepSize"])
+            or market_lot_filter["stepSize"] <= 0
+            or not math.isfinite(market_lot_filter["minQty"])
+            or market_lot_filter["minQty"] <= 0
+        ):
+            market_lot_filter = lot_filter
+
+        result = {
+            "stepSize": lot_filter["stepSize"],
+            "minQty": lot_filter["minQty"],
+            "marketStepSize": market_lot_filter["stepSize"],
+            "marketMinQty": market_lot_filter["minQty"],
+            "minNotional": min_notional,
+            "tickSize": tick_size,
+        }
+        self._filters[symbol] = result
+        return result
 
     def round_step(self, qty, step):
-        if step <= 0: return qty
-        precision = max(0, len(str(step).rstrip("0").split(".")[-1]) if "." in str(step) else 0)
-        return round((qty // step) * step, precision)
+        try:
+            value = Decimal(str(qty))
+            increment = Decimal(str(step))
+        except Exception as exc:
+            raise ValueError("quantity and step must be decimal-compatible") from exc
+        if not value.is_finite() or value < 0 or not increment.is_finite() or increment <= 0:
+            raise ValueError("quantity must be finite/non-negative and step finite/positive")
+        units = (value / increment).to_integral_value(rounding=ROUND_DOWN)
+        return float(units * increment)
+
+    def round_price_toward_entry(self, price, entry, tick):
+        try:
+            value = Decimal(str(price))
+            reference = Decimal(str(entry))
+            increment = Decimal(str(tick))
+        except Exception as exc:
+            raise ValueError("price, entry and tick must be decimal-compatible") from exc
+        if (
+            not value.is_finite() or value <= 0
+            or not reference.is_finite() or reference <= 0
+            or not increment.is_finite() or increment <= 0
+        ):
+            raise ValueError("price, entry and tick must be finite and positive")
+        rounding = ROUND_FLOOR if value > reference else ROUND_CEILING
+        rounded = (value / increment).to_integral_value(rounding=rounding) * increment
+        if not rounded.is_finite() or rounded <= 0:
+            raise ValueError("rounded trigger price is invalid")
+        return format(rounded, "f")
 
     def book(self, symbol):
         data = self._http("GET", self.v["bookTicker"], {"symbol": symbol}, signed=False, weight=2)
         bid, ask = float(data["bidPrice"]), float(data["askPrice"])
-        if bid <= 0 or ask <= 0 or ask < bid:
-            raise RuntimeError("stale book %s" % symbol)
+        if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask <= 0 or ask < bid:
+            raise RuntimeError("invalid or stale order book for %s" % symbol)
         return bid, ask, (bid + ask) / 2.0
 
     def mark(self, symbol):
         data = self._http("GET", self.v["premium"], {"symbol": symbol}, signed=False, weight=1)
-        return float(data.get("markPrice") or data.get("indexPrice") or 0)
+        value = float(data.get("markPrice") or data.get("indexPrice") or 0)
+        if not math.isfinite(value) or value <= 0:
+            raise RuntimeError("invalid mark price for %s" % symbol)
+        return value
 
     def balance_usdt(self):
         data = self._http("GET", self.v["balance"], {}, signed=True, weight=5)
-        for a in data:
-            asset = a.get("asset")
-            if self.venue == "usdt" and asset == "USDT":
-                return float(a.get("availableBalance") or a.get("balance") or 0)
-            if self.venue == "coin" and asset in ("BTC", "ETH", "BNB"):
-                return float(a.get("availableBalance") or a.get("balance") or 0)
+        for asset_row in data:
+            asset = asset_row.get("asset")
+            if (self.venue == "usdt" and asset == "USDT") or (
+                self.venue == "coin" and asset in ("BTC", "ETH", "BNB")
+            ):
+                value = float(asset_row.get("availableBalance") or asset_row.get("balance") or 0)
+                if not math.isfinite(value) or value < 0:
+                    raise RuntimeError("Binance returned an invalid account balance")
+                return value
         return 0.0
 
     def balance(self):
@@ -286,12 +479,17 @@ class LiveKernel:
     def position_amt(self, symbol, side=None):
         data = self._http("GET", self.v["position"], {"symbol": symbol}, signed=True, weight=5)
         total = 0.0
-        for p in data:
-            if p.get("symbol") != symbol: continue
-            amt = float(p.get("positionAmt") or 0)
-            if side == "LONG" and amt > 0: return abs(amt)
-            if side == "SHORT" and amt < 0: return abs(amt)
-            total += abs(amt)
+        for position in data:
+            if position.get("symbol") != symbol:
+                continue
+            amount = float(position.get("positionAmt") or 0)
+            if not math.isfinite(amount):
+                raise RuntimeError("Binance returned a non-finite position amount for %s" % symbol)
+            if side == "LONG" and amount > 0:
+                return abs(amount)
+            if side == "SHORT" and amount < 0:
+                return abs(amount)
+            total += abs(amount)
         return total if side is None else 0.0
 
     def set_leverage(self, symbol, lev):
@@ -316,11 +514,11 @@ class LiveKernel:
         if not math.isfinite(qty) or qty <= 0:
             raise ValueError("quantity must be a finite positive number")
         f = self.get_filters(symbol)
-        q = self.round_step(qty, f["stepSize"])
+        q = self.round_step(qty, f["marketStepSize"])
         if self.venue == "coin":
             q = max(1, int(round(q)))
-        if q < f["minQty"]:
-            raise RuntimeError("qty below min %s < %s" % (q, f["minQty"]))
+        if q < f["marketMinQty"]:
+            raise RuntimeError("market quantity below exchange minimum %s < %s" % (q, f["marketMinQty"]))
         side = str(side).upper().strip()
         if side in ("LONG", "BUY"): order_side = "BUY"
         elif side in ("SHORT", "SELL"): order_side = "SELL"
@@ -352,26 +550,127 @@ class LiveKernel:
             raise ValueError("LONG protection requires take-profit > entry > stop-loss")
         if side == "SHORT" and not (tp < entry < sl):
             raise ValueError("SHORT protection requires take-profit < entry < stop-loss")
+
+        filters = self.get_filters(symbol)
+        tp_trigger = self.round_price_toward_entry(tp, entry, filters["tickSize"])
+        sl_trigger = self.round_price_toward_entry(sl, entry, filters["tickSize"])
+        tp_value, sl_value = float(tp_trigger), float(sl_trigger)
+        if side == "LONG" and not (tp_value > entry > sl_value):
+            raise RuntimeError("tick-size rounding collapsed LONG protective thresholds")
+        if side == "SHORT" and not (tp_value < entry < sl_value):
+            raise RuntimeError("tick-size rounding collapsed SHORT protective thresholds")
+
+        dual = self.position_mode()
+        if not isinstance(dual, bool):
+            raise RuntimeError("Binance position mode is unknown; protective orders are blocked")
+        position = position_side or side
+        if dual and position not in ("LONG", "SHORT"):
+            raise ValueError("Hedge mode protective orders require LONG or SHORT positionSide")
+
         close_side = "SELL" if side == "LONG" else "BUY"
-        ps = position_side or ("LONG" if side == "LONG" else "SHORT")
         acknowledgements = []
-        for kind, stop in (("TAKE_PROFIT_MARKET", tp), ("STOP_MARKET", sl)):
+        for kind, trigger in (("TAKE_PROFIT_MARKET", tp_trigger), ("STOP_MARKET", sl_trigger)):
             params = {
-                "symbol": symbol, "side": close_side, "type": kind,
-                "stopPrice": round(stop, 8), "closePosition": "true",
+                "algoType": "CONDITIONAL",
+                "symbol": symbol,
+                "side": close_side,
+                "type": kind,
+                "triggerPrice": trigger,
+                "closePosition": "true",
                 "workingType": "MARK_PRICE",
             }
-            if position_side:
-                params["positionSide"] = ps
-            result = self._http("POST", self.v["order"], params, signed=True, weight=1, is_order=True)
-            if not isinstance(result, dict) or not result.get("orderId"):
-                raise RuntimeError("Protective %s order returned no exchange orderId" % kind)
-            acknowledgements.append({"type": kind, "orderId": result["orderId"], "status": result.get("status", "NEW")})
+            if dual:
+                params["positionSide"] = position
+            result = self._http(
+                "POST", self.v["algoOrder"], params,
+                signed=True, weight=1, is_order=True,
+            )
+            if not isinstance(result, dict) or not result.get("algoId"):
+                raise RuntimeError("Protective %s algo order returned no exchange algoId" % kind)
+            status = str(result.get("algoStatus") or "").upper()
+            if status != "NEW":
+                raise RuntimeError("Protective %s algo order returned unexpected status %s" % (kind, status or "UNKNOWN"))
+            acknowledgements.append({
+                "type": kind,
+                "algoId": result["algoId"],
+                "status": status,
+                "triggerPrice": trigger,
+            })
         return acknowledgements
+
+    def cancel_algo_order(self, algo_id):
+        self._assert_mutation_authorized("DELETE", signed=True)
+        if algo_id is None or str(algo_id).strip() == "":
+            raise ValueError("algo_id is required")
+        return self._http(
+            "DELETE", self.v["algoOrder"], {"algoId": algo_id},
+            signed=True, weight=1, is_order=True,
+        )
+
+    def query_algo_order(self, algo_id):
+        if algo_id is None or str(algo_id).strip() == "":
+            raise ValueError("algo_id is required")
+        result = self._http(
+            "GET", self.v["algoOrder"], {"algoId": algo_id},
+            signed=True, weight=1,
+        )
+        if not isinstance(result, dict) or not result.get("algoId"):
+            raise RuntimeError("Binance returned an invalid algo-order record")
+        return result
+
+    def resolve_algo_fill(self, symbol, algo_id):
+        algo = self.query_algo_order(algo_id)
+        status = str(algo.get("algoStatus") or "").upper()
+        actual_order_id = str(algo.get("actualOrderId") or "").strip()
+        if not actual_order_id:
+            return {
+                "algoId": algo_id,
+                "status": status or "UNKNOWN",
+                "triggered": status in ("TRIGGERED", "FINISHED"),
+                "filled": False,
+                "actualOrderId": None,
+            }
+
+        order = self._http(
+            "GET", self.v["order"],
+            {"symbol": symbol, "orderId": actual_order_id},
+            signed=True, weight=1,
+        )
+        order_status = str(order.get("status") or "").upper()
+        executed_qty = float(order.get("executedQty") or 0)
+        if not math.isfinite(executed_qty) or executed_qty < 0:
+            raise RuntimeError("Algo-triggered order returned invalid executedQty")
+        if order_status in ("FILLED", "CANCELED") and executed_qty > 0:
+            fill = self.resolve_fill(symbol, actual_order_id)
+            return {
+                "algoId": algo_id,
+                "status": status,
+                "triggered": True,
+                "filled": True,
+                "actualOrderId": actual_order_id,
+                "fill": fill,
+            }
+        return {
+            "algoId": algo_id,
+            "status": status,
+            "triggered": True,
+            "filled": False,
+            "actualOrderId": actual_order_id,
+            "actualOrderStatus": order_status or "UNKNOWN",
+            "executedQty": executed_qty,
+        }
 
     def cancel_all(self, symbol):
         self._assert_mutation_authorized("DELETE", signed=True)
-        return self._http("DELETE", self.v["allOpen"], {"symbol": symbol}, signed=True, weight=1, is_order=True)
+        regular = self._http(
+            "DELETE", self.v["allOpen"], {"symbol": symbol},
+            signed=True, weight=1, is_order=True,
+        )
+        conditional = self._http(
+            "DELETE", self.v["allAlgoOpen"], {"symbol": symbol},
+            signed=True, weight=1, is_order=True,
+        )
+        return {"regular": regular, "conditional": conditional}
 
     def resolve_fill(self, symbol, order_id, fallback_avg=None, qty=None):
         if order_id is None or str(order_id).strip() == "":
@@ -434,7 +733,10 @@ class LiveKernel:
             entry_px = ask if side == "LONG" else bid
             margin = min(bal * risk_pct, max_notional / max(lev, 1))
             notional = margin * lev
-            if notional < 5: raise RuntimeError("notional too small")
+            filters = self.get_filters(symbol)
+            minimum_notional = max(5.0, float(filters.get("minNotional", 0.0)))
+            if notional < minimum_notional:
+                raise RuntimeError("notional %.8f is below exchange minimum %.8f" % (notional, minimum_notional))
             qty = notional / entry_px
             self.set_margin(symbol, isolated=True)
             self.set_leverage(symbol, lev)
@@ -485,8 +787,10 @@ class LiveKernel:
         real = self.position_amt(symbol, side)
         if real <= 0: raise RuntimeError("no position on exchange")
         f = self.get_filters(symbol)
-        q = self.round_step(min(qty, real), f["stepSize"])
+        q = self.round_step(min(qty, real), f["marketStepSize"])
         if self.venue == "coin": q = max(1, int(round(q)))
+        if q < f["marketMinQty"]:
+            raise RuntimeError("close quantity below exchange market minimum")
         close_side = "SELL" if side == "LONG" else "BUY"
         res = self.place_market(symbol, close_side, q, position_side, reduce_only=True)
         oid = res.get("orderId")

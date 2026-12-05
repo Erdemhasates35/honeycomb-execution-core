@@ -21,9 +21,27 @@ class ProtectiveKernel(NoNetworkKernel):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "1",
             }
         )
+        # Deterministic exchange metadata fixture: tests must never depend on
+        # Binance geolocation, availability, or live exchangeInfo responses.
+        self._filters["BTCUSDT"] = {
+            "stepSize": 0.001,
+            "minQty": 0.001,
+            "marketStepSize": 0.001,
+            "marketMinQty": 0.001,
+            "minNotional": 5.0,
+            "tickSize": 0.01,
+        }
+
+    def position_mode(self, dual=None):
+        # Deterministic one-way-mode fixture; do not call the authenticated
+        # account endpoint from a unit test.
+        if dual is None:
+            return False
+        return bool(dual)
 
     def _http(self, method, path, params=None, signed=False, weight=1, is_order=False, retries=3):
         if method == "POST" and path == self.v["order"]:
@@ -31,6 +49,11 @@ class ProtectiveKernel(NoNetworkKernel):
                 raise RuntimeError("exchange rejected protective order")
             self.next_order_id += 1
             return {"orderId": self.next_order_id, "status": "NEW"}
+        if method == "POST" and path == self.v["algoOrder"]:
+            if params and params.get("type") == self.fail_kind:
+                raise RuntimeError("exchange rejected protective order")
+            self.next_order_id += 1
+            return {"algoId": self.next_order_id, "algoStatus": "NEW"}
         raise AssertionError("unexpected exchange call: %s %s" % (method, path))
 
 
@@ -50,9 +73,19 @@ class OpenKernel(NoNetworkKernel):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "1",
             }
         )
+        # Keep open/protection/flatten tests entirely offline and reproducible.
+        self._filters["BTCUSDT"] = {
+            "stepSize": 0.001,
+            "minQty": 0.001,
+            "marketStepSize": 0.001,
+            "marketMinQty": 0.001,
+            "minNotional": 5.0,
+            "tickSize": 0.01,
+        }
         self.flock = LockStub()
 
     def balance_usdt(self):
@@ -101,6 +134,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "0",
             }
         )
@@ -120,6 +154,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "1",
             }
         )
@@ -131,6 +166,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
             env={
                 "BINANCE_API_KEY": "unit-test-key",
                 "BINANCE_API_SECRET": "unit-test-secret",
+                "EXECUTION_MODE": "LIVE",
                 "LIVE_ARMED": "0",
             }
         )
@@ -171,7 +207,7 @@ class LiveKernelSafetyTests(unittest.TestCase):
         result = kernel.place_protect("BTCUSDT", "LONG", 100.0, 110.0, 90.0)
         self.assertEqual(len(result), 2)
         self.assertEqual({item["type"] for item in result}, {"TAKE_PROFIT_MARKET", "STOP_MARKET"})
-        self.assertTrue(all(item["orderId"] for item in result))
+        self.assertTrue(all(item["algoId"] for item in result))
 
     def test_open_market_attempts_emergency_flatten_if_protection_fails(self):
         kernel = OpenKernel()

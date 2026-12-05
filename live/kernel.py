@@ -195,11 +195,7 @@ class LiveKernel:
                 else self.env.get("BINANCE_BASE_URL")
             ) or self.v["rest"]
             parsed = urllib.parse.urlparse(base_url)
-            allowed_read_hosts = {
-                "fapi.binance.com", "dapi.binance.com",
-                "demo-fapi.binance.com", "demo-dapi.binance.com",
-                "testnet.binancefuture.com",
-            }
+            allowed_read_hosts = {"fapi.binance.com", "dapi.binance.com"}
             if parsed.scheme != "https" or parsed.hostname not in allowed_read_hosts:
                 raise ValueError("Binance read-only base URL must use an official Binance HTTPS host")
             self.v["rest"] = base_url.rstrip("/")

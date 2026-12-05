@@ -165,8 +165,12 @@ class LiveKernel:
                 else self.env.get("BINANCE_BASE_URL")
             ) or self.v["rest"]
             parsed = urllib.parse.urlparse(base_url)
-            if parsed.scheme != "https" or parsed.hostname in testnet_hosts:
-                raise ValueError("LIVE mode rejected testnet or non-HTTPS Binance URL: %s" % base_url)
+            expected_live_host = "dapi.binance.com" if self.venue == "coin" else "fapi.binance.com"
+            if parsed.scheme != "https" or parsed.hostname != expected_live_host:
+                raise ValueError(
+                    "LIVE mode requires the official Binance host %s; received %s"
+                    % (expected_live_host, base_url)
+                )
             self.v["rest"] = base_url.rstrip("/")
             if "ws" in self.v:
                 ws_key = "BINANCE_COIN_WSS_URL" if self.venue == "coin" else "BINANCE_WSS_URL"
@@ -191,8 +195,13 @@ class LiveKernel:
                 else self.env.get("BINANCE_BASE_URL")
             ) or self.v["rest"]
             parsed = urllib.parse.urlparse(base_url)
-            if parsed.scheme != "https" or not parsed.hostname:
-                raise ValueError("Binance read-only base URL must be HTTPS")
+            allowed_read_hosts = {
+                "fapi.binance.com", "dapi.binance.com",
+                "demo-fapi.binance.com", "demo-dapi.binance.com",
+                "testnet.binancefuture.com",
+            }
+            if parsed.scheme != "https" or parsed.hostname not in allowed_read_hosts:
+                raise ValueError("Binance read-only base URL must use an official Binance HTTPS host")
             self.v["rest"] = base_url.rstrip("/")
             key = api_key or self.env.get("BINANCE_API_KEY") or self.env.get("API_KEY") or ""
             raw_sec = (

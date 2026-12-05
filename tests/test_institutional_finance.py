@@ -30,8 +30,9 @@ def test_net_edge_includes_round_trip_costs_and_direction():
     assert net_edge_bps(-10.0, maker_fee_rate=0.0002, taker_fee_rate=0.0005, spread_bps=2.0, slippage_bps=1.0, funding_bps=0.0, style="TAKER") < 0
 
 
-def test_pnl_percent_is_margin_return_not_leveraged_price_return():
-    assert math.isclose(pnl_percent("LONG", 100.0, 101.0, 10.0, 100.0, 0.001), 9.0)
+def test_pnl_percent_is_margin_return_after_round_trip_fees():
+    # 10.00 USDT gross PnL - 2.01 USDT entry/exit fees = 7.99% on 100 USDT margin.
+    assert math.isclose(pnl_percent("LONG", 100.0, 101.0, 10.0, 100.0, 0.001), 7.99)
 
 
 def test_position_size_is_capped_by_risk_and_notional():

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Local Honeycomb process inventory and status control-plane HTTP service."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -8,11 +12,23 @@ import time
 import hashlib
 import socket
 from pathlib import Path
+from typing import Any
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 ROOT = Path(__file__).resolve().parents[1]
-PORT = int(os.getenv("CONTROL_PORT", "8787"))
+def _validated_port(raw: str | None, default: int = 8787) -> int:
+    """Validate the local HTTP listener port before binding a socket."""
+    try:
+        port = default if raw is None or not raw.strip() else int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("CONTROL_PORT must be an integer") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("CONTROL_PORT must be between 1 and 65535")
+    return port
+
+
+PORT = _validated_port(os.getenv("CONTROL_PORT"), 8787)
 HOST = os.getenv("CONTROL_HOST", "127.0.0.1")
 STATE = ROOT / "orchestrator" / "state.json"
 REGISTRY = ROOT / "orchestrator" / "registry.json"
@@ -35,7 +51,7 @@ SKIP = {
     "build"
 }
 
-def safe_env():
+def safe_env() -> dict[str, str]:
     names = [
         "AUTO_PAPER",
         "AUTO_INTERVAL_SEC",
@@ -83,7 +99,7 @@ def safe_env():
     return out
 
 
-def sha256(path):
+def sha256(path: Path) -> str:
     h = hashlib.sha256()
 
     with path.open("rb") as f:
@@ -93,7 +109,7 @@ def sha256(path):
     return h.hexdigest()
 
 
-def inventory():
+def inventory() -> dict[str, Any]:
     engines = []
     files = []
 
@@ -196,7 +212,7 @@ def inventory():
     return data
 
 
-def git_status():
+def git_status() -> dict[str, Any]:
     try:
         branch = subprocess.check_output(
             ["git", "branch", "--show-current"],
@@ -222,7 +238,7 @@ def git_status():
         return {"error": str(exc)}
 
 
-def port_probe(port):
+def port_probe(port: int) -> bool:
     sock = socket.socket()
     sock.settimeout(0.35)
 
@@ -234,7 +250,7 @@ def port_probe(port):
         sock.close()
 
 
-def recent_logs(limit=120):
+def recent_logs(limit: int = 120) -> list[Any]:
     rows = []
 
     if not LOGDIR.exists():
@@ -274,7 +290,7 @@ def recent_logs(limit=120):
     return rows[-limit:]
 
 
-def database_stats():
+def database_stats() -> dict[str, Any]:
     import sqlite3
 
     result = []
@@ -319,7 +335,7 @@ def database_stats():
     return result
 
 
-def current_status():
+def current_status() -> dict[str, Any]:
     inv = inventory()
 
     launcher = None
@@ -362,7 +378,7 @@ def current_status():
 
 class Handler(BaseHTTPRequestHandler):
 
-    def send_json(self, status, payload):
+    def send_json(self, status: int, payload: Any) -> None:
         body = json.dumps(
             payload,
             ensure_ascii=False
@@ -384,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
 
@@ -459,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             {"error": "not_found"}
         )
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         parsed = urlparse(self.path)
 
         if parsed.path != "/api/mode":
@@ -536,11 +552,11 @@ class Handler(BaseHTTPRequestHandler):
             }
         )
 
-    def log_message(self, *args):
+    def log_message(self, *args: Any) -> None:
         pass
 
 
-def main():
+def main() -> None:
     (ROOT / "runtime").mkdir(
         exist_ok=True
     )

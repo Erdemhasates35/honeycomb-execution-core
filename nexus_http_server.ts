@@ -222,7 +222,7 @@ async function callNvidiaOptimizer(
     throw new ApiError(503, "nvidia_optimizer_endpoint_invalid");
   }
   if (target.protocol !== "https:") throw new ApiError(503, "nvidia_optimizer_https_required");
-  target.pathname = target.pathname.replace(/\\/+$/, "") + "/v1/capital-allocation/" + operation;
+  target.pathname = target.pathname.replace(/\/+$/, "") + "/v1/capital-allocation/" + operation;
   target.search = "";
   target.hash = "";
 

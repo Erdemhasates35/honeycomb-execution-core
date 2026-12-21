@@ -161,7 +161,7 @@ def solve_capital_allocation(request: AllocationRequest) -> dict[str, Any]:
     cp = _load_cvxpy()
     installed = set(cp.installed_solvers())
     solver = _select_solver(request.solver, installed)
-    result = _solve(request, solver)
+    result = _solve(request, solver, target_return=request.target_return)
     if result["weights"] is None:
         raise HTTPException(status_code=422, detail=f"allocation_problem_not_solved:{result['status']}")
 

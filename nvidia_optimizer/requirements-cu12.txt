@@ -1,0 +1,6 @@
+numpy>=1.26,<3
+cvxpy>=1.7,<2
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.7,<3
+cuopt-cu12

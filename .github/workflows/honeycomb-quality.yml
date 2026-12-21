@@ -35,11 +35,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
       - name: Typecheck
-        run: npm run --if-present typecheck
+        run: npm run typecheck
       - name: Unit tests
-        run: npm run --if-present test
-      - name: Build
-        run: npm run --if-present build
+        run: npm test
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high
 

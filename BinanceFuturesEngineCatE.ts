@@ -16,6 +16,14 @@ export interface BinanceOrderStatus { orderId: number; clientOrderId?: string; s
 export interface BinanceUserTrade { id: number | string; orderId: number | string; price: string; qty: string; commission: string; commissionAsset: string; time: number; maker: boolean; buyer?: boolean; realizedPnl?: string; }
 export interface PositionRisk { symbol:string; positionAmt:string; entryPrice:string; markPrice:string; unRealizedProfit:string; liquidationPrice:string; leverage:string; marginType:string; isolatedMargin:string; positionSide:string; }
 
+export function calculateFullJitterDelay(attempt: number, random: () => number = Math.random): number {
+  if (!Number.isInteger(attempt) || attempt < 1) throw new RangeError("attempt must be a positive integer");
+  const ceilingMs = Math.min(30_000, 1_000 * 2 ** Math.min(attempt - 1, 5));
+  const sample = random();
+  if (!Number.isFinite(sample) || sample < 0 || sample >= 1) throw new RangeError("random sample must be in [0, 1)");
+  return Math.floor(sample * (ceilingMs + 1));
+}
+
 export class BinanceFuturesEngineCatE extends EventEmitter {
   private readonly apiKey:string; private readonly apiSecret:string; private readonly baseUrl:string; private readonly wsUrl:string; private readonly prefix:string; private readonly recvWindow:number; private readonly maxRetries:number; public readonly marketType:FuturesMarket;
   private timeOffset=0; private lastTimeSyncAt=0; private listenKey:string|null=null; private userWs:WebSocket|null=null; private keepAliveInterval:NodeJS.Timeout|null=null; private syncTimeInterval:NodeJS.Timeout|null=null; private reconnectAttempts=0; private isTerminated=false; private isConnecting=false;
@@ -51,7 +59,7 @@ export class BinanceFuturesEngineCatE extends EventEmitter {
   public async getPositionRisk(symbol?:string):Promise<PositionRisk[]>{return this.request('GET',this.endpoint(this.marketType==='COIN_M'?'/v1/positionRisk':'/v2/positionRisk'),symbol?{symbol}: {},true);}
   public async getAccountBalance(){return this.request('GET',this.endpoint(this.marketType==='COIN_M'?'/v1/balance':'/v2/balance'),{},true);}
   private async startUserDataStream():Promise<void>{if(this.isTerminated||this.isConnecting)return; this.isConnecting=true; try{const res=await this.request<{listenKey:string}>('POST',this.endpoint('/v1/listenKey'),{},false); this.listenKey=res.listenKey; this.cleanUpWebSocket(); this.userWs=new WebSocket(`${this.wsUrl}/${this.listenKey}`); this.userWs.on('open',()=>{this.isConnecting=false; this.reconnectAttempts=0; this.emit('connected'); if(this.keepAliveInterval)clearInterval(this.keepAliveInterval); this.keepAliveInterval=setInterval(()=>this.keepAliveUserDataStream().catch(err=>this.emit('error',err)),25*60*1000);}); this.userWs.on('message',data=>{try{const parsed=JSON.parse(data.toString()); if(parsed.e==='ORDER_TRADE_UPDATE')this.emit('orderUpdate',parsed.o); else if(parsed.e==='ACCOUNT_UPDATE')this.emit('accountUpdate',parsed.a); else if(parsed.e==='MARGIN_CALL')this.emit('marginCall',parsed); else this.emit('rawEvent',parsed);}catch(err){this.emit('error',new Error(`WebSocket Message Parse Error: ${(err as Error).message}`));}}); this.userWs.on('close',(code,reason)=>{this.isConnecting=false; this.emit('disconnected',{code,reason:reason.toString()}); this.cleanUpKeepAlive(); if(!this.isTerminated)this.scheduleReconnect();}); this.userWs.on('error',err=>this.emit('error',err));}catch(error){this.isConnecting=false; this.emit('error',new Error(`DataStream Start Failed: ${(error as Error).message}`)); this.scheduleReconnect();}}
-  private scheduleReconnect():void{if(this.isTerminated)return; this.reconnectAttempts++; const delay=Math.min(30000,1000*Math.pow(2,this.reconnectAttempts))+Math.floor(Math.random()*1000); setTimeout(()=>this.startUserDataStream().catch(err=>this.emit('error',err)),delay);}
+  private scheduleReconnect():void{if(this.isTerminated)return; this.reconnectAttempts=Math.min(this.reconnectAttempts+1,31); const delay=calculateFullJitterDelay(this.reconnectAttempts); setTimeout(()=>{if(!this.isTerminated)this.startUserDataStream().catch(err=>this.emit('error',err));},delay);}
   private async keepAliveUserDataStream():Promise<void>{if(!this.listenKey||this.isTerminated)return; await this.request('PUT',this.endpoint('/v1/listenKey'),{listenKey:this.listenKey},false);}
   private cleanUpWebSocket():void{if(!this.userWs)return; this.userWs.removeAllListeners(); if(this.userWs.readyState===WebSocket.OPEN||this.userWs.readyState===WebSocket.CONNECTING)this.userWs.terminate(); this.userWs=null;}
   private cleanUpKeepAlive():void{if(this.keepAliveInterval){clearInterval(this.keepAliveInterval);this.keepAliveInterval=null;}}

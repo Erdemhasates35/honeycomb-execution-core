@@ -22,7 +22,7 @@ class AllocationRequest(BaseModel):
     risk_aversion: float = Field(default=1.0, gt=0, le=1_000_000)
     max_weight: float = Field(default=1.0, gt=0, le=1)
     target_return: float | None = None
-    solver: SolverName = "auto"
+    solver: SolverName | None = None
     compare_classical: bool = False
 
     @model_validator(mode="after")
@@ -36,6 +36,8 @@ class AllocationRequest(BaseModel):
             raise ValueError("covariance_matrix_must_be_square_and_match_assets")
         if self.max_weight * count < 1.0 - 1e-9:
             raise ValueError("max_weight_constraints_make_full_allocation_infeasible")
+        if self.target_return is not None and not np.isfinite(self.target_return):
+            raise ValueError("target_return_must_be_finite")
         return self
 
 
@@ -165,7 +167,11 @@ def solve_capital_allocation(request: AllocationRequest) -> dict[str, Any]:
 
     comparison: dict[str, Any] | None = None
     if request.compare_classical:
-        comparison_solver = "CLARABEL" if solver == "CUOPT" else ("CUOPT" if "CUOPT" in installed else None)
+        comparison_solver = (
+            next((candidate for candidate in ("CLARABEL", "OSQP", "SCS") if candidate in installed), None)
+            if solver == "CUOPT"
+            else ("CUOPT" if "CUOPT" in installed else None)
+        )
         if comparison_solver and comparison_solver in installed:
             baseline = _solve(request, comparison_solver)
             comparison = {
@@ -187,7 +193,7 @@ def solve_capital_allocation(request: AllocationRequest) -> dict[str, Any]:
     return {
         "ok": True,
         **result,
-        "solver_requested": request.solver,
+        "solver_requested": request.solver or os.getenv("NEXUS_OPTIMIZER_SOLVER", "auto"),
         "comparison": comparison,
         "advisory_only": True,
         "execution_authority": "none",
@@ -218,6 +224,8 @@ def solve_frontier(request: FrontierRequest) -> dict[str, Any]:
         if not dominated:
             frontier.append(candidate)
 
+    if not feasible:
+        raise HTTPException(status_code=422, detail="frontier_has_no_feasible_points")
     frontier.sort(key=lambda point: (point["expected_return"], point["volatility"]))
     return {
         "ok": True,

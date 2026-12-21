@@ -198,10 +198,86 @@ function addLog(logs: string[], message: string): void {
   if (logs.length > MAX_LOG_ENTRIES) logs.splice(0, logs.length - MAX_LOG_ENTRIES);
 }
 
+export interface NvidiaOptimizerConfig {
+  endpoint?: string;
+  token?: string;
+  timeoutMs?: number;
+}
+
+async function callNvidiaOptimizer(
+  operation: "optimize" | "frontier",
+  input: unknown,
+  config: NvidiaOptimizerConfig,
+): Promise<JsonRecord> {
+  const endpoint = config.endpoint ?? process.env.NVIDIA_OPTIMIZER_URL ?? "";
+  const token = config.token ?? process.env.NVIDIA_OPTIMIZER_TOKEN ?? "";
+  if (!endpoint.trim() || Buffer.byteLength(token.trim(), "utf8") < 32) {
+    throw new ApiError(503, "nvidia_optimizer_not_configured");
+  }
+
+  let target: URL;
+  try {
+    target = new URL(endpoint);
+  } catch {
+    throw new ApiError(503, "nvidia_optimizer_endpoint_invalid");
+  }
+  if (target.protocol !== "https:") throw new ApiError(503, "nvidia_optimizer_https_required");
+  target.pathname = target.pathname.replace(/\\/+$/, "") + "/v1/capital-allocation/" + operation;
+  target.search = "";
+  target.hash = "";
+
+  const timeoutMs = config.timeoutMs ?? Number(process.env.NVIDIA_OPTIMIZER_TIMEOUT_MS ?? "10000");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30000) {
+    throw new ApiError(503, "nvidia_optimizer_timeout_invalid");
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(target, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token.trim(),
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      },
+      body: JSON.stringify(input),
+      signal: controller.signal,
+    });
+    const payload = await response.json().catch(() => null) as JsonRecord | null;
+    if (!response.ok) {
+      if (response.status === 422) throw new ApiError(422, "nvidia_optimizer_rejected_or_infeasible_input");
+      if (response.status === 503) throw new ApiError(503, "nvidia_optimizer_unavailable");
+      throw new ApiError(502, "nvidia_optimizer_upstream_error");
+    }
+    if (!payload || payload.ok !== true || typeof payload.solver_used !== "string") {
+      throw new ApiError(502, "nvidia_optimizer_invalid_response");
+    }
+    if (operation === "optimize") {
+      const weights = payload.weights;
+      const status = payload.status;
+      if (!weights || typeof weights !== "object" || Array.isArray(weights) ||
+          (status !== "optimal" && status !== "optimal_inaccurate")) {
+        throw new ApiError(502, "nvidia_optimizer_invalid_solution");
+      }
+    } else if (!Array.isArray(payload.pareto_frontier) || payload.method !== "epsilon_constraint") {
+      throw new ApiError(502, "nvidia_optimizer_invalid_frontier");
+    }
+    return payload;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (controller.signal.aborted) throw new ApiError(504, "nvidia_optimizer_timeout");
+    throw new ApiError(502, "nvidia_optimizer_transport_failed");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function createExecutionHttpHandler(
   router: ExecutionRouter,
   token: string,
   logs: string[] = [],
+  optimizerConfig: NvidiaOptimizerConfig = {},
 ): (request: IncomingMessage, response: ServerResponse) => void {
   validateControlApiToken(token);
 
@@ -256,6 +332,28 @@ export function createExecutionHttpHandler(
         return;
       }
 
+      if (method === "POST" && url.pathname === "/optimization/capital-allocation") {
+        const result = await callNvidiaOptimizer("optimize", await readJsonBody(request), optimizerConfig);
+        sendJson(response, 200, requestId, {
+          success: true,
+          advisory_only: true,
+          execution_authority: "none",
+          optimizer: result,
+        });
+        return;
+      }
+
+      if (method === "POST" && url.pathname === "/optimization/capital-allocation/frontier") {
+        const result = await callNvidiaOptimizer("frontier", await readJsonBody(request), optimizerConfig);
+        sendJson(response, 200, requestId, {
+          success: true,
+          advisory_only: true,
+          execution_authority: "none",
+          optimizer: result,
+        });
+        return;
+      }
+
       if (method === "POST" && url.pathname === "/order/open") {
         const intent = parseOpenIntent(await readJsonBody(request), router.mode);
         const fill = await router.place(intent);
@@ -273,7 +371,7 @@ export function createExecutionHttpHandler(
         return;
       }
 
-      const knownPath = ["/status", "/positions", "/logs", "/mark-price", "/order/open", "/order/close"].includes(url.pathname);
+      const knownPath = ["/status", "/positions", "/logs", "/mark-price", "/optimization/capital-allocation", "/optimization/capital-allocation/frontier", "/order/open", "/order/close"].includes(url.pathname);
       throw new ApiError(knownPath ? 405 : 404, knownPath ? "method_not_allowed" : "not_found");
     })().catch((error: unknown) => {
       const statusCode = error instanceof ApiError ? error.statusCode : 502;

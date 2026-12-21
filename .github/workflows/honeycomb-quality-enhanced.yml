@@ -39,6 +39,12 @@ jobs:
             npm test
             echo "Node regression iteration $attempt/$REPETITIONS: PASS"
           done
+      - name: Setup Go when module exists
+        if: hashFiles('go.mod') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Repeat Go unit tests when module exists
         if: hashFiles('go.mod') != ''
         run: go test -count=${{ inputs.repetitions }} ./...

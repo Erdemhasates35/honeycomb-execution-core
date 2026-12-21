@@ -10,8 +10,8 @@ test("full jitter spans zero through the exponential ceiling", () => {
 
 test("full jitter exponential ceiling is capped at 30 seconds", () => {
   assert.equal(calculateFullJitterDelay(1, () => 0.999), 999);
-  assert.equal(calculateFullJitterDelay(6, () => 0.999), 29999);
-  assert.equal(calculateFullJitterDelay(100, () => 0.999), 29999);
+  assert.equal(calculateFullJitterDelay(6, () => 0.999999999), 30000);
+  assert.equal(calculateFullJitterDelay(100, () => 0.999999999), 30000);
 });
 
 test("invalid attempts and random samples fail explicitly", () => {

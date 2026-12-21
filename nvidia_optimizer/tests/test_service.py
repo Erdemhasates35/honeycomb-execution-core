@@ -78,7 +78,7 @@ def test_epsilon_constraint_frontier_is_nondominated():
     frontier = result["pareto_frontier"]
     for left, right in zip(frontier, frontier[1:]):
         assert left["expected_return"] <= right["expected_return"] + 1e-9
-        assert left["volatility"] >= right["volatility"] - 1e-9
+        assert left["volatility"] <= right["volatility"] + 1e-9
 
 
 def test_explicit_solver_never_silently_falls_back(monkeypatch):

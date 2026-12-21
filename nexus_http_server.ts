@@ -151,7 +151,7 @@ export function parseCloseIntent(value: unknown, mode: ExecutionMode): CloseInte
   };
 }
 
-async function readJsonBody(request: IncomingMessage): Promise<unknown> {
+async function readJsonBody(request: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<unknown> {
   const contentType = request.headers["content-type"]?.split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json") throw new ApiError(415, "application_json_required");
 
@@ -161,7 +161,7 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buffer.length;
-    if (totalBytes > MAX_BODY_BYTES) throw new ApiError(413, "request_body_too_large");
+    if (totalBytes > maxBytes) throw new ApiError(413, "request_body_too_large");
     chunks.push(buffer);
   }
 
@@ -221,7 +221,10 @@ async function callNvidiaOptimizer(
   } catch {
     throw new ApiError(503, "nvidia_optimizer_endpoint_invalid");
   }
-  if (target.protocol !== "https:") throw new ApiError(503, "nvidia_optimizer_https_required");
+  const loopbackHost = target.hostname === "localhost" || target.hostname === "127.0.0.1" || target.hostname === "[::1]";
+  if (target.protocol !== "https:" && !(target.protocol === "http:" && loopbackHost)) {
+    throw new ApiError(503, "nvidia_optimizer_https_required");
+  }
   target.pathname = target.pathname.replace(/\/+$/, "") + "/v1/capital-allocation/" + operation;
   target.search = "";
   target.hash = "";
@@ -333,7 +336,7 @@ export function createExecutionHttpHandler(
       }
 
       if (method === "POST" && url.pathname === "/optimization/capital-allocation") {
-        const result = await callNvidiaOptimizer("optimize", await readJsonBody(request), optimizerConfig);
+        const result = await callNvidiaOptimizer("optimize", await readJsonBody(request, 256 * 1024), optimizerConfig);
         sendJson(response, 200, requestId, {
           success: true,
           advisory_only: true,
@@ -344,7 +347,7 @@ export function createExecutionHttpHandler(
       }
 
       if (method === "POST" && url.pathname === "/optimization/capital-allocation/frontier") {
-        const result = await callNvidiaOptimizer("frontier", await readJsonBody(request), optimizerConfig);
+        const result = await callNvidiaOptimizer("frontier", await readJsonBody(request, 256 * 1024), optimizerConfig);
         sendJson(response, 200, requestId, {
           success: true,
           advisory_only: true,

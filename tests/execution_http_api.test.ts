@@ -112,6 +112,25 @@ test("health endpoint is public and does not expose account balances", async () 
   });
 });
 
+test("mode endpoint is authenticated and reports the configured execution environment", async () => {
+  const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
+  const handler = createExecutionHttpHandler(router, TOKEN);
+  await withServer(handler, async (baseUrl) => {
+    const unauthorized = await fetch(`${baseUrl}/mode`);
+    assert.equal(unauthorized.status, 401);
+
+    const response = await fetch(`${baseUrl}/mode`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    const payload = await response.json() as Record<string, unknown>;
+    assert.equal(response.status, 200);
+    assert.equal(payload.mode, "TESTNET");
+    assert.equal(payload.market, "USDT_M");
+    assert.equal(payload.environment, "binance-testnet");
+    assert.equal("balance" in payload, false);
+  });
+});
+
 test("private routes reject missing and incorrect Bearer tokens", async () => {
   const router = new ExecutionRouter({ mode: "TEST", market: "USDT_M" });
   const handler = createExecutionHttpHandler(router, TOKEN);

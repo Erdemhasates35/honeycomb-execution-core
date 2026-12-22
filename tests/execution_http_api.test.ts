@@ -12,6 +12,22 @@ import {
 
 const TOKEN = "honeycomb-test-control-token-0123456789abcdef";
 
+function createTestnetRouter(): ExecutionRouter {
+  const previous = process.env.TESTNET_ARMED;
+  process.env.TESTNET_ARMED = "1";
+  try {
+    return new ExecutionRouter({
+      mode: "TESTNET",
+      market: "USDT_M",
+      apiKey: "test-fixture-api-key",
+      apiSecret: "test-fixture-api-secret",
+    });
+  } finally {
+    if (previous === undefined) delete process.env.TESTNET_ARMED;
+    else process.env.TESTNET_ARMED = previous;
+  }
+}
+
 async function withServer(
   handler: ReturnType<typeof createExecutionHttpHandler>,
   action: (baseUrl: string) => Promise<void>,
@@ -113,7 +129,7 @@ test("health endpoint is public and does not expose account balances", async () 
 });
 
 test("readiness endpoint reports the initialized execution router", async () => {
-  const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
+  const router = createTestnetRouter();
   const handler = createExecutionHttpHandler(router, TOKEN);
   await withServer(handler, async (baseUrl) => {
     const response = await fetch(`${baseUrl}/ready`);

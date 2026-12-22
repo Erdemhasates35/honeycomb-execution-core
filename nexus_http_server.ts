@@ -317,6 +317,19 @@ export function createExecutionHttpHandler(
         return;
       }
 
+      if (method === "GET" && url.pathname === "/mode") {
+        sendJson(response, 200, requestId, {
+          mode: router.mode,
+          market: router.market,
+          environment: router.mode === "TESTNET"
+            ? "binance-testnet"
+            : router.mode === "LIVE"
+              ? "binance-production"
+              : "non-production",
+        });
+        return;
+      }
+
       if (method === "GET" && url.pathname === "/positions") {
         sendJson(response, 200, requestId, router.snapshot().positions);
         return;
@@ -374,7 +387,7 @@ export function createExecutionHttpHandler(
         return;
       }
 
-      const knownPath = ["/status", "/positions", "/logs", "/mark-price", "/optimization/capital-allocation", "/optimization/capital-allocation/frontier", "/order/open", "/order/close"].includes(url.pathname);
+      const knownPath = ["/status", "/mode", "/positions", "/logs", "/mark-price", "/optimization/capital-allocation", "/optimization/capital-allocation/frontier", "/order/open", "/order/close"].includes(url.pathname);
       throw new ApiError(knownPath ? 405 : 404, knownPath ? "method_not_allowed" : "not_found");
     })().catch((error: unknown) => {
       const statusCode = error instanceof ApiError ? error.statusCode : 502;

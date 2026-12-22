@@ -300,6 +300,16 @@ export function createExecutionHttpHandler(
         return;
       }
 
+      if (method === "GET" && url.pathname === "/ready") {
+        sendJson(response, 200, requestId, {
+          status: "ready",
+          service: "honeycomb-execution-core",
+          mode: router.mode,
+          market: router.market,
+        });
+        return;
+      }
+
       if (!isAuthorized(request, token)) {
         sendJson(response, 401, requestId, { success: false, error: "unauthorized", requestId });
         return;
@@ -313,16 +323,6 @@ export function createExecutionHttpHandler(
           balance: snapshot.balance,
           positions: snapshot.positions.length,
           fills: snapshot.fills.length,
-        });
-        return;
-      }
-
-      if (method === "GET" && url.pathname === "/ready") {
-        sendJson(response, 200, requestId, {
-          status: "ready",
-          service: "honeycomb-execution-core",
-          mode: router.mode,
-          market: router.market,
         });
         return;
       }

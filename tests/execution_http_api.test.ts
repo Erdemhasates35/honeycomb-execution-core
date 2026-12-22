@@ -112,6 +112,36 @@ test("health endpoint is public and does not expose account balances", async () 
   });
 });
 
+test("readiness endpoint reports the initialized execution router", async () => {
+  const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
+  const handler = createExecutionHttpHandler(router, TOKEN);
+  await withServer(handler, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/ready`);
+    const payload = await response.json() as Record<string, unknown>;
+    assert.equal(response.status, 200);
+    assert.equal(payload.status, "ready");
+    assert.equal(payload.mode, "TESTNET");
+    assert.equal(payload.market, "USDT_M");
+  });
+});
+
+test("capabilities endpoint is authenticated and documents supported routes", async () => {
+  const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
+  const handler = createExecutionHttpHandler(router, TOKEN);
+  await withServer(handler, async (baseUrl) => {
+    const unauthorized = await fetch(`${baseUrl}/capabilities`);
+    assert.equal(unauthorized.status, 401);
+    const response = await fetch(`${baseUrl}/capabilities`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    const payload = await response.json() as { apiVersion: number; capabilities: Array<{ method: string; path: string; authentication: string }> };
+    assert.equal(response.status, 200);
+    assert.equal(payload.apiVersion, 1);
+    assert.ok(payload.capabilities.some((route) => route.path === "/mode" && route.authentication === "bearer"));
+    assert.ok(payload.capabilities.some((route) => route.path === "/order/open" && route.method === "POST"));
+  });
+});
+
 test("mode endpoint is authenticated and reports the configured execution environment", async () => {
   const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
   const handler = createExecutionHttpHandler(router, TOKEN);

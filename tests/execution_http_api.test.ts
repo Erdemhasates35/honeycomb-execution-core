@@ -142,7 +142,7 @@ test("readiness endpoint reports the initialized execution router", async () => 
 });
 
 test("capabilities endpoint is authenticated and documents supported routes", async () => {
-  const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
+  const router = createTestnetRouter();
   const handler = createExecutionHttpHandler(router, TOKEN);
   await withServer(handler, async (baseUrl) => {
     const unauthorized = await fetch(`${baseUrl}/capabilities`);
@@ -159,7 +159,7 @@ test("capabilities endpoint is authenticated and documents supported routes", as
 });
 
 test("mode endpoint is authenticated and reports the configured execution environment", async () => {
-  const router = new ExecutionRouter({ mode: "TESTNET", market: "USDT_M" });
+  const router = createTestnetRouter();
   const handler = createExecutionHttpHandler(router, TOKEN);
   await withServer(handler, async (baseUrl) => {
     const unauthorized = await fetch(`${baseUrl}/mode`);

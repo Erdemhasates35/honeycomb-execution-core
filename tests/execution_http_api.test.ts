@@ -13,8 +13,15 @@ import {
 const TOKEN = "honeycomb-test-control-token-0123456789abcdef";
 
 function createTestnetRouter(): ExecutionRouter {
-  const previous = process.env.TESTNET_ARMED;
+  const previous = {
+    testnetArmed: process.env.TESTNET_ARMED,
+    telemetryUrl: process.env.NEXUS_TELEMETRY_URL,
+    telemetryToken: process.env.NEXUS_TELEMETRY_TOKEN,
+  };
   process.env.TESTNET_ARMED = "1";
+  // Reserved .invalid host: constructor validation only; tests never send telemetry.
+  process.env.NEXUS_TELEMETRY_URL = "https://telemetry.invalid/functions/v1/nexus-telemetry-ingest";
+  process.env.NEXUS_TELEMETRY_TOKEN = "test-fixture-telemetry-token";
   try {
     return new ExecutionRouter({
       mode: "TESTNET",
@@ -23,8 +30,12 @@ function createTestnetRouter(): ExecutionRouter {
       apiSecret: "test-fixture-api-secret",
     });
   } finally {
-    if (previous === undefined) delete process.env.TESTNET_ARMED;
-    else process.env.TESTNET_ARMED = previous;
+    if (previous.testnetArmed === undefined) delete process.env.TESTNET_ARMED;
+    else process.env.TESTNET_ARMED = previous.testnetArmed;
+    if (previous.telemetryUrl === undefined) delete process.env.NEXUS_TELEMETRY_URL;
+    else process.env.NEXUS_TELEMETRY_URL = previous.telemetryUrl;
+    if (previous.telemetryToken === undefined) delete process.env.NEXUS_TELEMETRY_TOKEN;
+    else process.env.NEXUS_TELEMETRY_TOKEN = previous.telemetryToken;
   }
 }
 

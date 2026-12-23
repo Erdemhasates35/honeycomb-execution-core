@@ -29,6 +29,8 @@ function createTestnetRouter(): ExecutionRouter {
       apiKey: "test-fixture-api-key",
       apiSecret: "test-fixture-api-secret",
       accountLabel: "honeycomb-ci-test-account",
+      strategyCode: "honeycomb-ci-test-strategy",
+      riskProfileCode: "honeycomb-ci-test-risk",
     });
   } finally {
     if (previous.testnetArmed === undefined) delete process.env.TESTNET_ARMED;

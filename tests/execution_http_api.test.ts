@@ -17,11 +17,13 @@ function createTestnetRouter(): ExecutionRouter {
     testnetArmed: process.env.TESTNET_ARMED,
     telemetryUrl: process.env.NEXUS_TELEMETRY_URL,
     telemetryToken: process.env.NEXUS_TELEMETRY_TOKEN,
+    accountLabel: process.env.NEXUS_ACCOUNT_LABEL,
   };
   process.env.TESTNET_ARMED = "1";
   // Reserved .invalid host: constructor validation only; tests never send telemetry.
   process.env.NEXUS_TELEMETRY_URL = "https://telemetry.invalid/functions/v1/nexus-telemetry-ingest";
   process.env.NEXUS_TELEMETRY_TOKEN = "test-fixture-telemetry-token";
+  process.env.NEXUS_ACCOUNT_LABEL = "test-fixture-account";
   try {
     return new ExecutionRouter({
       mode: "TESTNET",
@@ -36,6 +38,8 @@ function createTestnetRouter(): ExecutionRouter {
     else process.env.NEXUS_TELEMETRY_URL = previous.telemetryUrl;
     if (previous.telemetryToken === undefined) delete process.env.NEXUS_TELEMETRY_TOKEN;
     else process.env.NEXUS_TELEMETRY_TOKEN = previous.telemetryToken;
+    if (previous.accountLabel === undefined) delete process.env.NEXUS_ACCOUNT_LABEL;
+    else process.env.NEXUS_ACCOUNT_LABEL = previous.accountLabel;
   }
 }
 

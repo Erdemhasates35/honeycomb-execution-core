@@ -300,6 +300,16 @@ export function createExecutionHttpHandler(
         return;
       }
 
+      if (method === "GET" && url.pathname === "/ready") {
+        sendJson(response, 200, requestId, {
+          status: "ready",
+          service: "honeycomb-execution-core",
+          mode: router.mode,
+          market: router.market,
+        });
+        return;
+      }
+
       if (!isAuthorized(request, token)) {
         sendJson(response, 401, requestId, { success: false, error: "unauthorized", requestId });
         return;
@@ -313,6 +323,41 @@ export function createExecutionHttpHandler(
           balance: snapshot.balance,
           positions: snapshot.positions.length,
           fills: snapshot.fills.length,
+        });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/capabilities") {
+        sendJson(response, 200, requestId, {
+          service: "honeycomb-execution-core",
+          apiVersion: 1,
+          capabilities: [
+            { method: "GET", path: "/health", authentication: "none" },
+            { method: "GET", path: "/ready", authentication: "none" },
+            { method: "GET", path: "/mode", authentication: "bearer" },
+            { method: "GET", path: "/capabilities", authentication: "bearer" },
+            { method: "GET", path: "/status", authentication: "bearer" },
+            { method: "GET", path: "/positions", authentication: "bearer" },
+            { method: "GET", path: "/logs", authentication: "bearer" },
+            { method: "GET", path: "/mark-price", authentication: "bearer" },
+            { method: "POST", path: "/order/open", authentication: "bearer" },
+            { method: "POST", path: "/order/close", authentication: "bearer" },
+            { method: "POST", path: "/optimization/capital-allocation", authentication: "bearer" },
+            { method: "POST", path: "/optimization/capital-allocation/frontier", authentication: "bearer" },
+          ],
+        });
+        return;
+      }
+
+      if (method === "GET" && url.pathname === "/mode") {
+        sendJson(response, 200, requestId, {
+          mode: router.mode,
+          market: router.market,
+          environment: router.mode === "TESTNET"
+            ? "binance-testnet"
+            : router.mode === "LIVE"
+              ? "binance-production"
+              : "non-production",
         });
         return;
       }
@@ -374,7 +419,7 @@ export function createExecutionHttpHandler(
         return;
       }
 
-      const knownPath = ["/status", "/positions", "/logs", "/mark-price", "/optimization/capital-allocation", "/optimization/capital-allocation/frontier", "/order/open", "/order/close"].includes(url.pathname);
+      const knownPath = ["/status", "/ready", "/capabilities", "/mode", "/positions", "/logs", "/mark-price", "/optimization/capital-allocation", "/optimization/capital-allocation/frontier", "/order/open", "/order/close"].includes(url.pathname);
       throw new ApiError(knownPath ? 405 : 404, knownPath ? "method_not_allowed" : "not_found");
     })().catch((error: unknown) => {
       const statusCode = error instanceof ApiError ? error.statusCode : 502;
